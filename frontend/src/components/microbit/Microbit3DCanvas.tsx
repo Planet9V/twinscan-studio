@@ -62,6 +62,9 @@ interface Microbit3DCanvasProps {
   printPlateMode?: boolean;
   printerBedMm?: [number, number, number];
   showOverhangHeatmap?: boolean;
+  collidingPartIds?: string[];
+  cadFeatures?: CadFeature[];
+  selectedCadFeatureId?: string | null;
   liveSensors: MicrobitLiveSensors | null;
   liveTiltEnabled: boolean;
   ledIcon: string;
@@ -70,6 +73,8 @@ interface Microbit3DCanvasProps {
   onSelectPin: (pinId: string) => void;
   onSelectAttachment?: (attId: string | null) => void;
   onMoveAttachment?: (attId: string, positionMm: [number, number, number], rotationDeg: [number, number, number]) => void;
+  onSelectCadFeature?: (featureId: string | null) => void;
+  onMoveCadFeature?: (featureId: string, positionMm: [number, number, number]) => void;
   onVirtualTrigger: (trigger: MicrobitTrigger) => void;
 }
 
@@ -176,6 +181,9 @@ export const Microbit3DCanvas = React.forwardRef<Microbit3DHandle, Microbit3DCan
       printPlateMode = false,
       printerBedMm = [256, 256, 256],
       showOverhangHeatmap = false,
+      collidingPartIds = [],
+      cadFeatures = [],
+      selectedCadFeatureId = null,
       liveSensors,
       liveTiltEnabled,
       ledIcon,
@@ -184,6 +192,8 @@ export const Microbit3DCanvas = React.forwardRef<Microbit3DHandle, Microbit3DCan
       onSelectPin,
       onSelectAttachment,
       onMoveAttachment,
+      onSelectCadFeature,
+      onMoveCadFeature,
       onVirtualTrigger,
     },
     ref
@@ -213,6 +223,8 @@ export const Microbit3DCanvas = React.forwardRef<Microbit3DHandle, Microbit3DCan
     const cadGhostGroupRef = useRef<THREE.Group | null>(null);
     const cadEdgesGroupRef = useRef<THREE.Group | null>(null);
     const printPlateGroupRef = useRef<THREE.Group | null>(null);
+    const cadFeatureGroupRef = useRef<THREE.Group | null>(null);
+    const cadFeatureObjByIdRef = useRef<Map<string, THREE.Group>>(new Map());
     const clippingPlaneRef = useRef<THREE.Plane>(new THREE.Plane(new THREE.Vector3(0, -1, 0), 999));
     const rendererRef = useRef<THREE.WebGLRenderer | null>(null);
     const attachmentObjByIdRef = useRef<Map<string, THREE.Group>>(new Map());
@@ -233,6 +245,10 @@ export const Microbit3DCanvas = React.forwardRef<Microbit3DHandle, Microbit3DCan
     onSelectAttachmentRef.current = onSelectAttachment;
     const onMoveAttachmentRef = useRef(onMoveAttachment);
     onMoveAttachmentRef.current = onMoveAttachment;
+    const onSelectCadFeatureRef = useRef(onSelectCadFeature);
+    onSelectCadFeatureRef.current = onSelectCadFeature;
+    const onMoveCadFeatureRef = useRef(onMoveCadFeature);
+    onMoveCadFeatureRef.current = onMoveCadFeature;
     const onVirtualTriggerRef = useRef(onVirtualTrigger);
     onVirtualTriggerRef.current = onVirtualTrigger;
 
@@ -472,6 +488,10 @@ export const Microbit3DCanvas = React.forwardRef<Microbit3DHandle, Microbit3DCan
       printPlateGroupRef.current = printPlateGroup;
       scene.add(printPlateGroup);
 
+      const cadFeatureGroup = new THREE.Group();
+      cadFeatureGroupRef.current = cadFeatureGroup;
+      scene.add(cadFeatureGroup);
+
       // --- DIRECT CAD WORKBENCH PLANE DRAG + MAGNETIC SNAP + SMART ALIGNMENT GUIDES ---
       const raycaster = new THREE.Raycaster();
       const ndc = new THREE.Vector2();
@@ -481,6 +501,7 @@ export const Microbit3DCanvas = React.forwardRef<Microbit3DHandle, Microbit3DCan
 
       let draggingObj: THREE.Group | null = null;
       let draggingId: string | null = null;
+      let draggingKind: "attachment" | "cad_feature" | null = null;
       let hoveredObj: THREE.Group | null = null;
       let pointerDownPos = { x: 0, y: 0 };
       let didDragMove = false;
@@ -543,12 +564,43 @@ export const Microbit3DCanvas = React.forwardRef<Microbit3DHandle, Microbit3DCan
         return { x: sx, z: sz };
       };
 
+      const findCadFeatureRoot = (obj: THREE.Object3D | null): THREE.Group | null => {
+        let cur: THREE.Object3D | null = obj;
+        while (cur) {
+          if (cur.userData?.cadFeatureId && cur instanceof THREE.Group) return cur;
+          cur = cur.parent;
+        }
+        return null;
+      };
+
       const onPointerDown = (e: PointerEvent) => {
         if (e.button !== 0) return;
         pointerDownPos = { x: e.clientX, y: e.clientY };
         didDragMove = false;
         updateNdc(e);
         raycaster.setFromCamera(ndc, camera);
+
+        // First check draggable CAD CUT/JOIN feature gizmos if visible
+        const cadObjs = Array.from(cadFeatureObjByIdRef.current.values());
+        if (cadObjs.length > 0) {
+          const cadHits = raycaster.intersectObjects(cadObjs, true);
+          if (cadHits.length > 0) {
+            const cRoot = findCadFeatureRoot(cadHits[0].object);
+            if (cRoot) {
+              draggingObj = cRoot;
+              draggingId = String(cRoot.userData.cadFeatureId);
+              draggingKind = "cad_feature";
+              controls.enabled = false;
+              setCursorStyle("grabbing");
+              onSelectCadFeatureRef.current?.(draggingId);
+              dragPlane.setFromNormalAndCoplanarPoint(new THREE.Vector3(0, 1, 0), cRoot.position);
+              if (raycaster.ray.intersectPlane(dragPlane, hitPoint)) {
+                dragOffset.copy(cRoot.position).sub(hitPoint);
+              }
+              return;
+            }
+          }
+        }
 
         const attObjs = Array.from(attachmentObjByIdRef.current.values());
         const hits = raycaster.intersectObjects(attObjs, true);
@@ -557,6 +609,7 @@ export const Microbit3DCanvas = React.forwardRef<Microbit3DHandle, Microbit3DCan
           if (root) {
             draggingObj = root;
             draggingId = String(root.userData.attachmentId);
+            draggingKind = "attachment";
             controls.enabled = false;
             setCursorStyle("grabbing");
             onSelectAttachmentRef.current?.(draggingId);
@@ -626,15 +679,21 @@ export const Microbit3DCanvas = React.forwardRef<Microbit3DHandle, Microbit3DCan
               Math.round(-draggingObj.position.z * 100) / 10,
               Math.round(draggingObj.position.y * 100) / 10,
             ];
-            const rotDeg: [number, number, number] = [
-              Math.round(THREE.MathUtils.radToDeg(draggingObj.rotation.x)),
-              Math.round(THREE.MathUtils.radToDeg(draggingObj.rotation.y)),
-              Math.round(THREE.MathUtils.radToDeg(draggingObj.rotation.z)),
-            ];
-            onMoveAttachmentRef.current?.(draggingId, posMm, rotDeg);
+            if (draggingKind === "cad_feature") {
+              const origZ = Number(draggingObj.userData?.origZMm ?? posMm[2]);
+              onMoveCadFeatureRef.current?.(draggingId, [posMm[0], posMm[1], origZ]);
+            } else {
+              const rotDeg: [number, number, number] = [
+                Math.round(THREE.MathUtils.radToDeg(draggingObj.rotation.x)),
+                Math.round(THREE.MathUtils.radToDeg(draggingObj.rotation.y)),
+                Math.round(THREE.MathUtils.radToDeg(draggingObj.rotation.z)),
+              ];
+              onMoveAttachmentRef.current?.(draggingId, posMm, rotDeg);
+            }
           }
           draggingObj = null;
           draggingId = null;
+          draggingKind = null;
           return;
         }
 
@@ -781,6 +840,21 @@ export const Microbit3DCanvas = React.forwardRef<Microbit3DHandle, Microbit3DCan
           );
         }
         built.group.userData = { attachmentId: att.id };
+        if (collidingPartIds.includes(att.id)) {
+          const box = new THREE.Box3().setFromObject(built.group);
+          const sz = new THREE.Vector3();
+          const ctr = new THREE.Vector3();
+          box.getSize(sz);
+          box.getCenter(ctr);
+          const alertGeo = new THREE.BoxGeometry(Math.max(0.5, sz.x + 0.18), Math.max(0.4, sz.y + 0.18), Math.max(0.5, sz.z + 0.18));
+          const alertEdges = new THREE.EdgesGeometry(alertGeo);
+          const alertLine = new THREE.LineSegments(
+            alertEdges,
+            new THREE.LineBasicMaterial({ color: 0xef4444, transparent: true, opacity: 0.95 })
+          );
+          alertLine.position.set(ctr.x - xPos, ctr.y - yPos, ctr.z - zPos);
+          built.group.add(alertLine);
+        }
         group.add(built.group);
         attachmentObjByIdRef.current.set(att.id, built.group);
         if (built.servoHorn) servoHornsRef.current.push(built.servoHorn);
@@ -837,7 +911,54 @@ export const Microbit3DCanvas = React.forwardRef<Microbit3DHandle, Microbit3DCan
 
       rebuildWiresRef.current = rebuildWires;
       rebuildWires();
-    }, [attachments, accessories, pins, showWires, boardId]); // eslint-disable-line react-hooks/exhaustive-deps
+    }, [attachments, accessories, pins, showWires, boardId, collidingPartIds]); // eslint-disable-line react-hooks/exhaustive-deps
+
+    // Render Draggable 3D CAD Feature Gizmos (CUT / JOIN / INTERSECT) when editing enclosure
+    useEffect(() => {
+      const cfg = cadFeatureGroupRef.current;
+      if (!cfg) return;
+      cfg.clear();
+      cadFeatureObjByIdRef.current.clear();
+
+      if (!showEnclosure || printPlateMode) return;
+      const draggable = cadFeatures.filter((f) => f.enabled && f.kind !== "shell_enclosure");
+      draggable.forEach((feat) => {
+        const isSel = feat.id === selectedCadFeatureId;
+        const w = Math.max(0.3, (feat.size_mm?.[0] || 15) / 10);
+        const l = Math.max(0.3, (feat.size_mm?.[1] || 15) / 10);
+        const h = Math.max(0.3, (feat.size_mm?.[2] || 10) / 10);
+        const px = (feat.position_mm?.[0] || 0) / 10;
+        const py = (feat.position_mm?.[2] || 0) / 10 + h * 0.5;
+        const pz = -(feat.position_mm?.[1] || 0) / 10;
+
+        const color =
+          feat.operation === "cut" ? 0xf43f5e : feat.operation === "intersect" ? 0x38bdf8 : 0x10b981;
+        const g = new THREE.Group();
+        const geo = new THREE.BoxGeometry(w, h, l);
+        const fill = new THREE.Mesh(
+          geo,
+          new THREE.MeshBasicMaterial({
+            color,
+            transparent: true,
+            opacity: isSel ? 0.24 : 0.08,
+            depthWrite: false,
+          })
+        );
+        const edges = new THREE.LineSegments(
+          new THREE.EdgesGeometry(geo),
+          new THREE.LineBasicMaterial({
+            color,
+            transparent: true,
+            opacity: isSel ? 0.95 : 0.45,
+          })
+        );
+        g.add(fill, edges);
+        g.position.set(px, py, pz);
+        g.userData = { cadFeatureId: feat.id, origZMm: feat.position_mm?.[2] ?? 0 };
+        cfg.add(g);
+        cadFeatureObjByIdRef.current.set(feat.id, g);
+      });
+    }, [cadFeatures, selectedCadFeatureId, showEnclosure, printPlateMode]);
 
     // Render Parametric 3D-Printable Enclosure & Custom Shapes (1 unit = 10 mm, Y = up)
     useEffect(() => {

@@ -19,7 +19,9 @@ from src.microbit.bridge import (
     resolve_microbit_host,
 )
 from src.microbit.cad_kernel import (
+    auto_clear_cad_collisions,
     build_pro_hardware_case_features,
+    check_cad_collisions,
     evaluate_cad_document,
     export_cad_mesh,
     sanitize_cad_document,
@@ -31,6 +33,8 @@ from src.microbit.catalog import (
     MICROBIT_ACCESSORIES,
     MICROBIT_V2_PINS,
     STARTER_TEMPLATES,
+    add_custom_component,
+    delete_custom_component,
     generate_prototype_code,
 )
 from src.microbit.enclosure_cad import (
@@ -245,6 +249,8 @@ async def chat_with_microbit_copilot(
         proj["enclosure_config"] = res["enclosure_config"]
     if isinstance(res.get("custom_shapes"), list):
         proj["custom_shapes"] = res["custom_shapes"]
+    if isinstance(res.get("cad_document"), dict):
+        proj["cad_document"] = sanitize_cad_document(res["cad_document"])
     history = list(proj.get("chat_history") or [])
     history.append({"role": "user", "text": payload.message})
     history.append({"role": "assistant", "text": res["assistant_reply"]})
@@ -601,6 +607,75 @@ async def export_project_prototype_zip(request: Request, project_id: str) -> Res
             "Access-Control-Expose-Headers": "Content-Disposition",
         },
     )
+
+
+@router.get("/projects/{project_id}/cad/collisions")
+async def get_project_cad_collisions(
+    request: Request,
+    project_id: str,
+    clearance_mm: float = 0.0,
+) -> Dict[str, Any]:
+    """Run real 3D solid boolean interference (hardware ^ enclosure) on the live project."""
+    store = _get_store(request)
+    proj = store.get_project(project_id)
+    if proj is None:
+        raise HTTPException(status_code=404, detail="Hardware project not found.")
+    report = await asyncio.to_thread(check_cad_collisions, proj, max(0.0, min(5.0, float(clearance_mm))))
+    return {"ok": True, **report}
+
+
+@router.post("/projects/{project_id}/cad/auto-clear")
+async def auto_clear_project_cad_collisions(request: Request, project_id: str) -> Dict[str, Any]:
+    """Carve material-tolerance clearance pockets for any colliding hardware components."""
+    store = _get_store(request)
+    proj = store.get_project(project_id)
+    if proj is None:
+        raise HTTPException(status_code=404, detail="Hardware project not found.")
+    result = await asyncio.to_thread(auto_clear_cad_collisions, proj)
+    proj["cad_document"] = result["cad_document"]
+    saved = store.save_project(proj)
+    _, dfm, _ = await asyncio.to_thread(
+        evaluate_cad_document, saved["cad_document"], board_id=str(saved.get("board_id") or "microbit_v2")
+    )
+    return {
+        "ok": True,
+        "added_cuts": result["added_cuts"],
+        "before": result["before"],
+        "after": result["after"],
+        "dfm": dfm,
+        "project": saved,
+    }
+
+
+class CreateCustomComponentRequest(BaseModel):
+    """User-defined custom hardware component specification."""
+
+    name: str = Field(..., min_length=2, max_length=64)
+    category: str = Field(default="sensor")
+    dimensions_mm: List[float] = Field(default_factory=lambda: [30.0, 22.0, 10.0])
+    voltage_v: float = Field(default=3.3, ge=1.8, le=24.0)
+    current_ma: float = Field(default=25.0, ge=0.0, le=5000.0)
+    unit_cost_usd: float = Field(default=4.5, ge=0.0, le=2000.0)
+    protocol: str = Field(default="Digital GPIO")
+    color_hex: str = Field(default="#14b8a6")
+    i2c_address: Optional[str] = None
+    summary: Optional[str] = None
+
+
+@router.post("/catalog/custom")
+async def create_custom_catalog_component(payload: CreateCustomComponentRequest) -> Dict[str, Any]:
+    """Create and persist a user-defined custom hardware component."""
+    spec = add_custom_component(payload.model_dump())
+    return {"ok": True, "component": spec, "accessories": MICROBIT_ACCESSORIES}
+
+
+@router.delete("/catalog/custom/{part_id}")
+async def remove_custom_catalog_component(part_id: str) -> Dict[str, Any]:
+    """Delete a previously created custom hardware component."""
+    removed = delete_custom_component(part_id)
+    if not removed:
+        raise HTTPException(status_code=404, detail="Custom component not found or is a built-in catalog item.")
+    return {"ok": True, "removed": part_id, "accessories": MICROBIT_ACCESSORIES}
 
 
 @router.post("/validate-connection")

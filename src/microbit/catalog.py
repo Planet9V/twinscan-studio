@@ -8,7 +8,13 @@ Supports prototyping with shared, reusable components across:
 
 from __future__ import annotations
 
-from typing import Any, Dict, List, Sequence
+import json
+import os
+import re
+import sys
+import uuid
+from pathlib import Path
+from typing import Any, Dict, List, Optional, Sequence
 
 MICROBIT_V2_PINS: List[Dict[str, Any]] = [
     {"id": "P0", "label": "P0 (Ring 0)", "pad_type": "ring", "x_mm": -17.5, "capabilities": ["Digital I/O", "Analog ADC (10-bit)", "PWM", "Audio Out", "Touch"], "voltage": "3.3V", "max_ma": 5, "notes": "Primary ring pad for servos, external speaker, NeoPixels, or Hiwonder Touch."},
@@ -748,4 +754,163 @@ for _acc in MICROBIT_ACCESSORIES:
         _acc.setdefault("mounting_holes_mm", [])
         _acc.setdefault("cutout_profile", None)
         _acc.setdefault("svg_icon_kind", "generic")
+
+
+# ---------------------------------------------------------------------------
+# Custom User-Defined Hardware Components (persisted to JSON)
+# ---------------------------------------------------------------------------
+
+CUSTOM_COMPONENTS_PATH = Path(os.environ.get("CUSTOM_COMPONENTS_PATH", "data/custom_components.json"))
+
+
+def _build_custom_spec(payload: Dict[str, Any]) -> Dict[str, Any]:
+    """Normalize a user-created custom component into a full catalog accessory dict."""
+    raw_name = str(payload.get("name") or "Custom Module").strip()[:64]
+    slug = re.sub(r"[^a-z0-9]+", "_", raw_name.lower()).strip("_")[:28] or "custom_part"
+    part_id = str(payload.get("id") or f"custom_{slug}_{uuid.uuid4().hex[:4]}")
+    category = str(payload.get("category") or "sensor").strip().lower()
+    if category not in {"sensor", "actuator", "display", "audio", "power", "helper"}:
+        category = "sensor"
+
+    dims = payload.get("dimensions_mm") or [30.0, 22.0, 10.0]
+    if isinstance(dims, (list, tuple)) and len(dims) >= 3:
+        w = round(max(4.0, min(250.0, float(dims[0]))), 1)
+        l = round(max(4.0, min(250.0, float(dims[1]))), 1)
+        h = round(max(1.5, min(150.0, float(dims[2]))), 1)
+    else:
+        w, l, h = 30.0, 22.0, 10.0
+
+    voltage_v = round(max(1.8, min(24.0, float(payload.get("voltage_v", 3.3)))), 1)
+    current_ma = round(max(0.0, min(5000.0, float(payload.get("current_ma", 25.0)))), 1)
+    unit_cost_usd = round(max(0.0, min(2000.0, float(payload.get("unit_cost_usd", 4.5)))), 2)
+    protocol = str(payload.get("protocol") or "Digital GPIO").strip()[:32]
+    color_hex = str(payload.get("color_hex") or "#14b8a6").strip()
+    if not re.match(r"^#[0-9a-fA-F]{6}$", color_hex):
+        color_hex = "#14b8a6"
+
+    is_i2c = "i2c" in protocol.lower()
+    is_pwm = "pwm" in protocol.lower()
+    default_pin = "P19" if is_i2c else "P0"
+    secondary_pin = "P20" if is_i2c else None
+    allowed_pins = (
+        ["P19", "GPIO3", "I2C_1", "I2C_2"]
+        if is_i2c
+        else ["P0", "P1", "P2", "P8", "P12", "GPIO17", "GPIO18", "GPIO27", "IO_1", "IO_2"]
+    )
+    wires = (
+        [
+            {"from": "SCL", "to_role": "signal", "color": "#facc15"},
+            {"from": "SDA", "to_role": "secondary", "color": "#22d3ee"},
+            {"from": f"VCC ({voltage_v}V)", "to_role": "5V" if voltage_v >= 4.5 else "3V", "color": "#ef4444"},
+            {"from": "GND", "to_role": "GND", "color": "#334155"},
+        ]
+        if is_i2c
+        else [
+            {"from": "SIG" if not is_pwm else "PWM", "to_role": "signal", "color": color_hex},
+            {"from": f"VCC ({voltage_v}V)", "to_role": "5V" if voltage_v >= 4.5 else "3V", "color": "#ef4444"},
+            {"from": "GND", "to_role": "GND", "color": "#334155"},
+        ]
+    )
+
+    desc = str(payload.get("summary") or f"Custom {protocol} {category} ({w}×{l}×{h} mm, {voltage_v}V, {int(current_ma)}mA)").strip()[:160]
+    return {
+        "id": part_id,
+        "name": raw_name,
+        "vendor": str(payload.get("vendor") or "Custom User Part").strip()[:32],
+        "category": category,
+        "custom": True,
+        "color_hex": color_hex,
+        "ic": str(payload.get("ic") or "Custom PCB").strip()[:32],
+        "protocol": protocol,
+        "i2c_address": str(payload.get("i2c_address")).strip() if payload.get("i2c_address") else None,
+        "voltage_min_v": voltage_v,
+        "voltage_max_v": max(voltage_v, 5.0 if voltage_v <= 5.0 else voltage_v),
+        "requires_5v": voltage_v >= 4.5,
+        "current_ma": current_ma,
+        "unit_cost_usd": unit_cost_usd,
+        "allowed_signal_pins": allowed_pins,
+        "default_pin": default_pin,
+        "secondary_pin": secondary_pin,
+        "default_pins_by_board": {
+            "microbit_v2": {"pin": default_pin, "secondary_pin": secondary_pin},
+            "rpi5_16gb": {"pin": "GPIO3" if is_i2c else "GPIO17", "secondary_pin": "GPIO2" if is_i2c else None},
+            "puppypi_pro": {"pin": "I2C_1" if is_i2c else "IO_1", "secondary_pin": None},
+        },
+        "needs_power": True,
+        "power_note": f"{voltage_v}V / ~{int(current_ma)} mA custom component.",
+        "how_it_works": desc,
+        "wires": wires,
+        "summary": desc,
+        "dimensions_mm": [w, l, h],
+        "mass_g": round(max(1.0, (w * l * h) * 0.0012), 1),
+        "mounting_holes_mm": [
+            [round(-w * 0.4, 1), round(-l * 0.4, 1), 2.5],
+            [round(w * 0.4, 1), round(-l * 0.4, 1), 2.5],
+            [round(-w * 0.4, 1), round(l * 0.4, 1), 2.5],
+            [round(w * 0.4, 1), round(l * 0.4, 1), 2.5],
+        ],
+        "cutout_profile": {"face": "top", "w_mm": round(w * 0.8, 1), "h_mm": round(l * 0.8, 1)},
+        "svg_icon_kind": "generic",
+    }
+
+
+def _save_custom_components_file() -> None:
+    """Persist all custom user components to ``CUSTOM_COMPONENTS_PATH``."""
+    custom_items = [a for a in MICROBIT_ACCESSORIES if a.get("custom")]
+    try:
+        CUSTOM_COMPONENTS_PATH.parent.mkdir(parents=True, exist_ok=True)
+        CUSTOM_COMPONENTS_PATH.write_text(json.dumps(custom_items, indent=2), encoding="utf-8")
+    except Exception as exc:
+        sys.stderr.write(f"[catalog] Failed to save custom components: {exc}\n")
+
+
+def load_custom_components() -> List[Dict[str, Any]]:
+    """Load persisted custom components into ``MICROBIT_ACCESSORIES`` and ``ACCESSORY_BY_ID``."""
+    if not CUSTOM_COMPONENTS_PATH.exists():
+        return []
+    try:
+        raw = json.loads(CUSTOM_COMPONENTS_PATH.read_text(encoding="utf-8"))
+        loaded: List[Dict[str, Any]] = []
+        if isinstance(raw, list):
+            for item in raw:
+                if isinstance(item, dict) and item.get("id"):
+                    spec = _build_custom_spec(item)
+                    if spec["id"] not in ACCESSORY_BY_ID:
+                        MICROBIT_ACCESSORIES.append(spec)
+                    ACCESSORY_BY_ID[spec["id"]] = spec
+                    loaded.append(spec)
+        return loaded
+    except Exception as exc:
+        sys.stderr.write(f"[catalog] Failed to load custom components: {exc}\n")
+        return []
+
+
+def add_custom_component(payload: Dict[str, Any]) -> Dict[str, Any]:
+    """Create, register, and persist a custom hardware component."""
+    spec = _build_custom_spec(payload)
+    # Replace existing with same id or append
+    for i, existing in enumerate(MICROBIT_ACCESSORIES):
+        if existing["id"] == spec["id"]:
+            MICROBIT_ACCESSORIES[i] = spec
+            break
+    else:
+        MICROBIT_ACCESSORIES.append(spec)
+    ACCESSORY_BY_ID[spec["id"]] = spec
+    _save_custom_components_file()
+    return spec
+
+
+def delete_custom_component(part_id: str) -> bool:
+    """Delete a custom user component by ID (built-in catalog parts cannot be deleted)."""
+    spec = ACCESSORY_BY_ID.get(part_id)
+    if not spec or not spec.get("custom"):
+        return False
+    MICROBIT_ACCESSORIES[:] = [a for a in MICROBIT_ACCESSORIES if a["id"] != part_id]
+    ACCESSORY_BY_ID.pop(part_id, None)
+    _save_custom_components_file()
+    return True
+
+
+load_custom_components()
+
 

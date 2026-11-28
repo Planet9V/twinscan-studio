@@ -157,11 +157,23 @@ interface ComponentToolbarProps {
   onChangePin: (attId: string, pin: string) => void;
   onShowInfo: (accId: string | null) => void;
   infoAccId: string | null;
+  onCreateCustomPart?: (payload: {
+    name: string;
+    category: string;
+    dimensions_mm: [number, number, number];
+    voltage_v: number;
+    current_ma: number;
+    unit_cost_usd: number;
+    protocol: string;
+    color_hex: string;
+  }) => Promise<void>;
+  onDeleteCustomPart?: (partId: string) => Promise<void>;
 }
 
 const CATEGORIES = [
   { id: "all", label: "All" },
   { id: "hiwonder_kit", label: "Hiwonder Kit" },
+  { id: "sensor", label: "Sensors" },
   { id: "robotics", label: "Robotics" },
   { id: "actuator", label: "Actuators" },
   { id: "display", label: "Displays" },
@@ -180,10 +192,24 @@ export function ComponentToolbar({
   onChangePin,
   onShowInfo,
   infoAccId,
+  onCreateCustomPart,
+  onDeleteCustomPart,
 }: ComponentToolbarProps): React.JSX.Element {
   const [search, setSearch] = useState("");
   const [category, setCategory] = useState("all");
   const [subTab, setSubTab] = useState<"library" | "placed">("library");
+  const [showCustomForm, setShowCustomForm] = useState(false);
+  const [cName, setCName] = useState("Custom Sensor");
+  const [cCat, setCCat] = useState("sensor");
+  const [cW, setCW] = useState(28);
+  const [cL, setCL] = useState(20);
+  const [cH, setCH] = useState(10);
+  const [cVolt, setCVolt] = useState(3.3);
+  const [cMa, setCMa] = useState(25);
+  const [cCost, setCCost] = useState(5.5);
+  const [cProto, setCProto] = useState("I2C");
+  const [cColor, setCColor] = useState("#14b8a6");
+  const [cSaving, setCSaving] = useState(false);
 
   const filtered = useMemo(() => {
     const q = search.trim().toLowerCase();
@@ -241,23 +267,133 @@ export function ComponentToolbar({
             />
           </div>
 
-          <div className="flex flex-wrap gap-1">
-            {CATEGORIES.map((cat) => (
-              <button
-                key={cat.id}
-                type="button"
-                onClick={() => setCategory(cat.id)}
-                className={cn(
-                  "rounded border px-2 py-0.5 font-mono text-[10px] transition",
-                  category === cat.id
-                    ? "border-eigenia-orange bg-eigenia-orange/20 text-eigenia-orange"
-                    : "border-white/10 bg-eigenia-obsidian text-eigenia-muted hover:text-white"
-                )}
+          <div className="flex flex-wrap items-center justify-between gap-1">
+            <div className="flex flex-wrap gap-1">
+              {CATEGORIES.map((cat) => (
+                <button
+                  key={cat.id}
+                  type="button"
+                  onClick={() => setCategory(cat.id)}
+                  className={cn(
+                    "rounded border px-2 py-0.5 font-mono text-[10px] transition",
+                    category === cat.id
+                      ? "border-eigenia-orange bg-eigenia-orange/20 text-eigenia-orange"
+                      : "border-white/10 bg-eigenia-obsidian text-eigenia-muted hover:text-white"
+                  )}
+                >
+                  {cat.label}
+                </button>
+              ))}
+            </div>
+            {onCreateCustomPart && (
+              <Button
+                size="sm"
+                variant="outline"
+                className="h-6 px-2 text-[10px]"
+                onClick={() => setShowCustomForm((v) => !v)}
               >
-                {cat.label}
-              </button>
-            ))}
+                <Plus className="h-3 w-3" /> {showCustomForm ? "Close" : "Custom Part"}
+              </Button>
+            )}
           </div>
+
+          {showCustomForm && onCreateCustomPart && (
+            <div className="space-y-2 rounded-lg border border-eigenia-sky/30 bg-eigenia-obsidian p-2.5">
+              <p className="font-mono text-[10px] font-semibold uppercase tracking-wider text-eigenia-sky">
+                Create Custom Hardware Part (mm)
+              </p>
+              <Input
+                value={cName}
+                onChange={(e) => setCName(e.target.value)}
+                placeholder="Part name (e.g. BME680, Camera, Speaker)"
+                className="h-7 text-xs"
+              />
+              <div className="grid grid-cols-3 gap-1.5">
+                <label className="space-y-0.5">
+                  <span className="font-mono text-[9px] text-eigenia-muted">W (mm)</span>
+                  <Input type="number" min={4} max={250} value={cW} onChange={(e) => setCW(Number(e.target.value))} className="h-7 text-xs" />
+                </label>
+                <label className="space-y-0.5">
+                  <span className="font-mono text-[9px] text-eigenia-muted">L (mm)</span>
+                  <Input type="number" min={4} max={250} value={cL} onChange={(e) => setCL(Number(e.target.value))} className="h-7 text-xs" />
+                </label>
+                <label className="space-y-0.5">
+                  <span className="font-mono text-[9px] text-eigenia-muted">H (mm)</span>
+                  <Input type="number" min={2} max={150} value={cH} onChange={(e) => setCH(Number(e.target.value))} className="h-7 text-xs" />
+                </label>
+              </div>
+              <div className="grid grid-cols-3 gap-1.5">
+                <label className="space-y-0.5">
+                  <span className="font-mono text-[9px] text-eigenia-muted">Volts</span>
+                  <Input type="number" step={0.1} min={1.8} max={24} value={cVolt} onChange={(e) => setCVolt(Number(e.target.value))} className="h-7 text-xs" />
+                </label>
+                <label className="space-y-0.5">
+                  <span className="font-mono text-[9px] text-eigenia-muted">Peak mA</span>
+                  <Input type="number" min={0} max={5000} value={cMa} onChange={(e) => setCMa(Number(e.target.value))} className="h-7 text-xs" />
+                </label>
+                <label className="space-y-0.5">
+                  <span className="font-mono text-[9px] text-eigenia-muted">USD $</span>
+                  <Input type="number" step={0.5} min={0} value={cCost} onChange={(e) => setCCost(Number(e.target.value))} className="h-7 text-xs" />
+                </label>
+              </div>
+              <div className="grid grid-cols-3 gap-1.5">
+                <select
+                  value={cCat}
+                  onChange={(e) => setCCat(e.target.value)}
+                  className="h-7 rounded border border-white/10 bg-eigenia-shell px-1.5 text-[11px] text-white"
+                >
+                  <option value="sensor">Sensor</option>
+                  <option value="actuator">Actuator</option>
+                  <option value="display">Display</option>
+                  <option value="audio">Audio</option>
+                  <option value="power">Power</option>
+                  <option value="helper">Helper</option>
+                </select>
+                <select
+                  value={cProto}
+                  onChange={(e) => setCProto(e.target.value)}
+                  className="h-7 rounded border border-white/10 bg-eigenia-shell px-1.5 text-[11px] text-white"
+                >
+                  <option value="I2C">I2C</option>
+                  <option value="Digital GPIO">GPIO</option>
+                  <option value="PWM (50Hz)">PWM</option>
+                  <option value="UART">UART</option>
+                  <option value="SPI">SPI</option>
+                </select>
+                <input
+                  type="color"
+                  value={cColor}
+                  onChange={(e) => setCColor(e.target.value)}
+                  className="h-7 w-full cursor-pointer rounded border border-white/10 bg-eigenia-shell p-0.5"
+                />
+              </div>
+              <Button
+                size="sm"
+                className="h-7 w-full text-xs"
+                disabled={cSaving || !cName.trim()}
+                onClick={async () => {
+                  setCSaving(true);
+                  try {
+                    await onCreateCustomPart({
+                      name: cName.trim(),
+                      category: cCat,
+                      dimensions_mm: [cW, cL, cH],
+                      voltage_v: cVolt,
+                      current_ma: cMa,
+                      unit_cost_usd: cCost,
+                      protocol: cProto,
+                      color_hex: cColor,
+                    });
+                    setShowCustomForm(false);
+                  } finally {
+                    setCSaving(false);
+                  }
+                }}
+              >
+                {cSaving ? "Saving..." : "Save Custom Part to Library"}
+              </Button>
+            </div>
+          )}
 
           <div className="max-h-[460px] space-y-1.5 overflow-y-auto pr-1">
             {filtered.map((acc) => {
@@ -309,14 +445,27 @@ export function ComponentToolbar({
                           </Badge>
                           {acc.protocol && <Badge variant="sky">{acc.protocol}</Badge>}
                         </div>
-                        <Button
-                          size="sm"
-                          variant="secondary"
-                          className="h-6 px-2 text-[10px]"
-                          onClick={() => onAddAccessory(acc)}
-                        >
-                          <Plus className="h-3 w-3" /> Place
-                        </Button>
+                        <div className="flex items-center gap-1">
+                          {acc.custom && onDeleteCustomPart && (
+                            <Button
+                              size="sm"
+                              variant="ghost"
+                              className="h-6 px-1.5 text-rose-400 hover:text-rose-300"
+                              title="Delete custom part"
+                              onClick={() => void onDeleteCustomPart(acc.id)}
+                            >
+                              <Trash2 className="h-3 w-3" />
+                            </Button>
+                          )}
+                          <Button
+                            size="sm"
+                            variant="secondary"
+                            className="h-6 px-2 text-[10px]"
+                            onClick={() => onAddAccessory(acc)}
+                          >
+                            <Plus className="h-3 w-3" /> Place
+                          </Button>
+                        </div>
                       </div>
                     </div>
                   </div>

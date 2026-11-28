@@ -24,6 +24,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import type {
   CadBooleanOp,
+  CadCollisionReport,
   CadDfmReport,
   CadDocument,
   CadFeature,
@@ -40,12 +41,15 @@ interface CadStudioPanelProps {
   printers: PrinterProfileSpec[];
   dfm: CadDfmReport | null;
   prototypeSummary?: PrototypeSummary | null;
+  collisionReport?: CadCollisionReport | null;
   selectedFeatureId: string | null;
   showOverhangHeatmap?: boolean;
   busy: string | null;
   onSelectFeature: (id: string | null) => void;
   onUpdateCadDoc: (next: CadDocument) => void;
   onToggleOverhangHeatmap?: () => void;
+  onCheckCollisions?: () => void;
+  onAutoClearCollisions?: () => void;
   onBuildProCase: () => void;
   onImportMesh: (file: File, op: CadBooleanOp) => void;
   onAddPhotoFeature?: (payload: {
@@ -67,12 +71,15 @@ export function CadStudioPanel({
   printers,
   dfm,
   prototypeSummary = null,
+  collisionReport = null,
   selectedFeatureId,
   showOverhangHeatmap = false,
   busy,
   onSelectFeature,
   onUpdateCadDoc,
   onToggleOverhangHeatmap,
+  onCheckCollisions,
+  onAutoClearCollisions,
   onBuildProCase,
   onImportMesh,
   onAddPhotoFeature,
@@ -343,7 +350,56 @@ export function CadStudioPanel({
                 Overhang Heatmap: {showOverhangHeatmap ? "ON" : "OFF"}
               </button>
             )}
+            {onCheckCollisions && (
+              <button
+                type="button"
+                disabled={busy === "collisions"}
+                onClick={onCheckCollisions}
+                className="rounded border border-amber-500/40 bg-amber-500/10 px-2 py-0.5 font-semibold text-amber-300 transition hover:bg-amber-500/20 cursor-pointer"
+              >
+                {busy === "collisions" ? "Checking..." : "3D Collision Check"}
+              </button>
+            )}
           </div>
+
+          {/* 3D Boolean Interference / Collision Result Banner */}
+          {collisionReport && collisionReport.has_enclosure && (
+            <div
+              className={cn(
+                "flex flex-wrap items-center justify-between gap-2 rounded-md border px-2.5 py-1.5 font-mono text-[10px]",
+                collisionReport.ok
+                  ? "border-emerald-500/30 bg-emerald-950/30 text-emerald-300"
+                  : "border-rose-500/40 bg-rose-950/40 text-rose-200"
+              )}
+            >
+              <div>
+                {collisionReport.ok ? (
+                  <span>
+                    ✓ 0 Collisions ({collisionReport.clear_count} electronic parts clear enclosure walls)
+                  </span>
+                ) : (
+                  <span>
+                    ⚠ {collisionReport.collision_count} Collision(s) ({collisionReport.total_overlap_mm3} mm³):{" "}
+                    {collisionReport.items
+                      .filter((i) => i.collides)
+                      .map((i) => i.name)
+                      .join(", ")}
+                  </span>
+                )}
+              </div>
+              {!collisionReport.ok && onAutoClearCollisions && (
+                <Button
+                  size="sm"
+                  variant="secondary"
+                  className="h-6 bg-rose-600 px-2 font-mono text-[10px] text-white hover:bg-rose-500"
+                  disabled={busy === "auto_clear"}
+                  onClick={onAutoClearCollisions}
+                >
+                  {busy === "auto_clear" ? "Carving..." : "1-Click Auto-Clear"}
+                </Button>
+              )}
+            </div>
+          )}
 
           {/* Chronological Feature History List */}
           {cadDoc.features.length === 0 ? (

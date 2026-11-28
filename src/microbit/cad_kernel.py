@@ -654,3 +654,188 @@ def export_cad_mesh(
     if f not in {"stl", "glb"}:
         f = "stl"
     return bytes(out_mesh.export(file_type=f)), dfm
+
+
+def _build_hardware_part_manifolds(
+    project: Dict[str, Any],
+    *,
+    floor_z_mm: float = 2.6,
+    clearance_mm: float = 0.0,
+) -> List[Dict[str, Any]]:
+    """Build 3D solid bounding boxes for the main MCU board and all attached modules."""
+    board_id = str(project.get("board_id") or "microbit_v2")
+    board = BOARD_PROFILES.get(board_id) or BOARD_PROFILES["microbit_v2"]
+    b_dims = board.get("dimensions_mm") or [52.0, 42.0, 12.0]
+    bw, bl, bh = float(b_dims[0]), float(b_dims[1]), float(b_dims[2])
+    c2 = max(0.0, float(clearance_mm)) * 2.0
+
+    parts: List[Dict[str, Any]] = [
+        {
+            "id": "__board__",
+            "name": str(board.get("name") or board_id),
+            "kind": "board",
+            "position_mm": [0.0, 0.0, floor_z_mm],
+            "size_mm": [bw, bl, bh],
+            "manifold": m3d.Manifold.cube([bw + c2, bl + c2, bh + c2], center=True).translate(
+                [0.0, 0.0, floor_z_mm + bh * 0.5]
+            ),
+        }
+    ]
+
+    for att in project.get("attachments") or []:
+        acc_id = str(att.get("accessory_id") or "")
+        spec = ACCESSORY_BY_ID.get(acc_id) or {}
+        dims = spec.get("dimensions_mm") or [28.0, 20.0, 10.0]
+        w, l, h = float(dims[0]), float(dims[1]), float(dims[2])
+        pos = att.get("position_mm") or [0.0, -34.0, 0.0]
+        rot = att.get("rotation_deg") or [0.0, 0.0, 0.0]
+        px, py, pz = float(pos[0]), float(pos[1]), float(pos[2])
+        rx, ry, rz = float(rot[0]), float(rot[1]), float(rot[2])
+
+        mf = m3d.Manifold.cube([w + c2, l + c2, h + c2], center=True)
+        if rx or ry or rz:
+            mf = mf.rotate([rx, ry, rz])
+        mf = mf.translate([px, py, floor_z_mm + pz + h * 0.5])
+        parts.append(
+            {
+                "id": str(att.get("id") or acc_id),
+                "name": str(att.get("label") or spec.get("name") or acc_id),
+                "kind": "attachment",
+                "position_mm": [round(px, 2), round(py, 2), round(floor_z_mm + pz, 2)],
+                "size_mm": [round(w, 2), round(l, 2), round(h, 2)],
+                "manifold": mf,
+            }
+        )
+    return parts
+
+
+def check_cad_collisions(project: Dict[str, Any], clearance_mm: float = 0.0) -> Dict[str, Any]:
+    """Run real 3D solid boolean interference (``hardware ^ enclosure``) via ``manifold3d``.
+
+    Args:
+        project: Full hardware project dict containing ``board_id``, ``attachments``, and ``cad_document``.
+        clearance_mm: Extra air-gap tolerance in millimeters around each electronic part.
+
+    Returns:
+        Structured collision report with per-part ``collides``, ``overlap_volume_mm3``,
+        and ``colliding_ids``.
+    """
+    board_id = str(project.get("board_id") or "microbit_v2")
+    cad_doc = sanitize_cad_document(project.get("cad_document"))
+    if not cad_doc.get("features"):
+        return {
+            "ok": True,
+            "has_enclosure": False,
+            "collision_count": 0,
+            "clear_count": 0,
+            "total_overlap_mm3": 0.0,
+            "colliding_ids": [],
+            "items": [],
+        }
+
+    mesh, _, _ = evaluate_cad_document(cad_doc, board_id=board_id)
+    if len(mesh.faces) == 0:
+        return {
+            "ok": True,
+            "has_enclosure": False,
+            "collision_count": 0,
+            "clear_count": 0,
+            "total_overlap_mm3": 0.0,
+            "colliding_ids": [],
+            "items": [],
+        }
+
+    enclosure_mf = _trimesh_to_manifold(mesh)
+    base_shell = next((f for f in cad_doc["features"] if f.get("kind") == "shell_enclosure" and f.get("enabled")), None)
+    floor_z = float(base_shell.get("wall_mm", 2.4)) + 0.35 if base_shell else 2.6
+
+    parts = _build_hardware_part_manifolds(project, floor_z_mm=floor_z, clearance_mm=clearance_mm)
+    items: List[Dict[str, Any]] = []
+    colliding_ids: List[str] = []
+    total_vol = 0.0
+
+    for p in parts:
+        try:
+            inter = enclosure_mf ^ p["manifold"]
+            vol = float(inter.volume()) if not inter.is_empty() else 0.0
+        except Exception as exc:
+            sys.stderr.write(f"[cad_kernel] Collision check warning for {p['id']}: {exc}\n")
+            vol = 0.0
+        collides = vol > 1.5
+        if collides:
+            colliding_ids.append(p["id"])
+            total_vol += vol
+        items.append(
+            {
+                "id": p["id"],
+                "name": p["name"],
+                "kind": p["kind"],
+                "collides": collides,
+                "overlap_volume_mm3": round(vol, 2),
+                "position_mm": p["position_mm"],
+                "size_mm": p["size_mm"],
+                "suggested_action": "Run 1-Click Auto-Clear to cut a clearance pocket or move part inward." if collides else "Clear",
+            }
+        )
+
+    return {
+        "ok": len(colliding_ids) == 0,
+        "has_enclosure": True,
+        "collision_count": len(colliding_ids),
+        "clear_count": len(items) - len(colliding_ids),
+        "total_overlap_mm3": round(total_vol, 2),
+        "colliding_ids": colliding_ids,
+        "items": items,
+    }
+
+
+def auto_clear_cad_collisions(project: Dict[str, Any]) -> Dict[str, Any]:
+    """Automatically add precision CSG ``cut`` clearance pockets for any colliding hardware part.
+
+    Uses the selected 3D-print material's ``clearance_mm`` tolerance to carve exact pockets
+    so every electronic component fits with zero interference.
+    """
+    cad_doc = sanitize_cad_document(project.get("cad_document"))
+    mat_spec = get_material(cad_doc["material_id"])
+    tol = max(0.4, float(mat_spec.get("clearance_mm", 0.35)) + 0.25)
+
+    report_before = check_cad_collisions(project)
+    added_cuts: List[str] = []
+
+    if report_before["collision_count"] > 0:
+        features = list(cad_doc.get("features") or [])
+        for item in report_before["items"]:
+            if not item["collides"]:
+                continue
+            px, py, pz = item["position_mm"]
+            w, l, h = item["size_mm"]
+            cut_id = f"ft_clr_{uuid.uuid4().hex[:5]}"
+            features.append(
+                {
+                    "id": cut_id,
+                    "name": f"Clearance: {item['name'][:26]}",
+                    "kind": "box",
+                    "operation": "cut",
+                    "enabled": True,
+                    "size_mm": [round(w + tol * 2.0, 2), round(l + tol * 2.0, 2), round(h + tol * 2.0, 2)],
+                    "position_mm": [round(px, 2), round(py, 2), round(max(1.2, pz - tol), 2)],
+                    "rotation_deg": [0.0, 0.0, 0.0],
+                    "wall_mm": 2.4,
+                    "corner_radius_mm": 1.0,
+                    "slot_count": 5,
+                    "insert_size": "M3",
+                    "scale": 1.0,
+                }
+            )
+            added_cuts.append(item["name"])
+        cad_doc["features"] = features[:MAX_FEATURES]
+
+    updated_proj = {**project, "cad_document": cad_doc}
+    report_after = check_cad_collisions(updated_proj)
+    return {
+        "cad_document": cad_doc,
+        "added_cuts": added_cuts,
+        "before": report_before,
+        "after": report_after,
+    }
+

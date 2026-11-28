@@ -45,10 +45,13 @@ import { ElectronicSchematicView } from "@/components/microbit/ElectronicSchemat
 import { CadStudioPanel } from "@/components/microbit/CadStudioPanel";
 import {
   addPhotoCadFeature,
+  autoClearCadCollisions,
   autoFitProjectEnclosure,
   chatWithMicrobitCopilot,
+  createCustomComponent,
   createMicrobitProject,
   createPhoto3DShape,
+  deleteCustomComponent,
   deployMicrobitCode,
   evaluateProjectCad,
   exportProjectCadFile,
@@ -56,6 +59,7 @@ import {
   exportPrototypePackZip,
   generateMicrobitCode,
   generateProHardwareCase,
+  getCadCollisions,
   getCadMaterialsCatalog,
   getCadPreviewGlbUrl,
   getMicrobitCatalog,
@@ -68,6 +72,7 @@ import {
   updateMicrobitProject,
   type BoardId,
   type CadBooleanOp,
+  type CadCollisionReport,
   type CadDfmReport,
   type CadDocument,
   type Custom3DShape,
@@ -222,6 +227,7 @@ export function MicrobitLabStudio(): React.JSX.Element {
   const [cadPrinters, setCadPrinters] = useState<PrinterProfileSpec[]>([]);
   const [cadDfm, setCadDfm] = useState<CadDfmReport | null>(null);
   const [prototypeSummary, setPrototypeSummary] = useState<PrototypeSummary | null>(null);
+  const [collisionReport, setCollisionReport] = useState<CadCollisionReport | null>(null);
   const [selectedCadFeatureId, setSelectedCadFeatureId] = useState<string | null>(null);
   const [cadRev, setCadRev] = useState<number>(1);
   const cadDebounceRef = useRef<number | null>(null);
@@ -565,6 +571,95 @@ export function MicrobitLabStudio(): React.JSX.Element {
     }
   }, [project]);
 
+  const handleCheckCollisions = useCallback(async () => {
+    if (!project) return;
+    setBusy("collisions");
+    setError(null);
+    try {
+      const rep = await getCadCollisions(project.id);
+      setCollisionReport(rep);
+      setNotice(
+        rep.ok
+          ? `0 collisions detected across ${rep.clear_count} electronic parts!`
+          : `Detected ${rep.collision_count} collision(s) (${rep.total_overlap_mm3} mm³) — click 1-Click Auto-Clear!`
+      );
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Collision check failed.");
+    } finally {
+      setBusy(null);
+    }
+  }, [project]);
+
+  const handleAutoClearCollisions = useCallback(async () => {
+    if (!project) return;
+    setBusy("auto_clear");
+    setError(null);
+    try {
+      const res = await autoClearCadCollisions(project.id);
+      setProject(res.project);
+      setCadDfm(res.dfm);
+      setCollisionReport(res.after);
+      setCadRev((r) => r + 1);
+      setNotice(
+        res.added_cuts.length > 0
+          ? `Auto-Cleared ${res.added_cuts.length} colliding part(s) with material-tolerance clearance pockets!`
+          : "All electronic parts already clear the enclosure."
+      );
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Auto-clear failed.");
+    } finally {
+      setBusy(null);
+    }
+  }, [project]);
+
+  const handleMoveCadFeature = useCallback(
+    (featureId: string, posMm: [number, number, number]) => {
+      if (!project?.cad_document) return;
+      const nextDoc: CadDocument = {
+        ...project.cad_document,
+        features: project.cad_document.features.map((f) =>
+          f.id === featureId ? { ...f, position_mm: posMm } : f
+        ),
+      };
+      void handleUpdateCadDoc(nextDoc);
+    },
+    [project, handleUpdateCadDoc]
+  );
+
+  const handleCreateCustomPart = useCallback(
+    async (payload: {
+      name: string;
+      category: string;
+      dimensions_mm: [number, number, number];
+      voltage_v: number;
+      current_ma: number;
+      unit_cost_usd: number;
+      protocol: string;
+      color_hex: string;
+    }) => {
+      setError(null);
+      try {
+        const res = await createCustomComponent(payload);
+        setCatalog((prev) => (prev ? { ...prev, accessories: res.accessories } : prev));
+        setNotice(`Created custom component '${res.component.name}' (${res.component.dimensions_mm?.join("×")} mm)!`);
+      } catch (err) {
+        setError(err instanceof Error ? err.message : "Failed creating custom part.");
+      }
+    },
+    []
+  );
+
+  const handleDeleteCustomPart = useCallback(async (partId: string) => {
+    setError(null);
+    try {
+      const res = await deleteCustomComponent(partId);
+      setCatalog((prev) => (prev ? { ...prev, accessories: res.accessories } : prev));
+      setNotice("Deleted custom component from library.");
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Failed deleting custom part.");
+    }
+  }, []);
+
   const handleAutoFitEnclosure = useCallback(async () => {
     if (!project) return;
     setBusy("autofit");
@@ -695,6 +790,12 @@ export function MicrobitLabStudio(): React.JSX.Element {
         void handleExportStl();
       } else if (res.client_action === "deploy") {
         void handleDeploy();
+      } else if (res.client_action === "refresh_cad") {
+        setCadRev((r) => r + 1);
+        void evaluateProjectCad(project.id).then((ev) => setCadDfm(ev.dfm)).catch(() => {});
+        void getPrototypeSummary(project.id).then((ps) => setPrototypeSummary(ps)).catch(() => {});
+      } else if (res.client_action === "download_pack") {
+        void handleExportPrototypeZip();
       }
       // Auto-preview the newest rule in 3D if present
       const latestRule = res.project.sim_rules?.[res.project.sim_rules.length - 1];
@@ -992,6 +1093,8 @@ export function MicrobitLabStudio(): React.JSX.Element {
                 onChangePin={(id, pin) => void handleChangePin(id, pin)}
                 onShowInfo={(id) => setInfoAccId(id)}
                 infoAccId={infoAccId}
+                onCreateCustomPart={handleCreateCustomPart}
+                onDeleteCustomPart={handleDeleteCustomPart}
               />
             </CardContent>
           </Card>
@@ -1275,6 +1378,9 @@ export function MicrobitLabStudio(): React.JSX.Element {
                       cadPrinters.find((p) => p.id === project.cad_document?.printer_id)?.bed_mm || [256, 256, 256]
                     }
                     showOverhangHeatmap={showOverhangHeatmap}
+                    collidingPartIds={collisionReport?.colliding_ids || []}
+                    cadFeatures={project.cad_document?.features || []}
+                    selectedCadFeatureId={selectedCadFeatureId}
                     liveSensors={liveSensors}
                     liveTiltEnabled={liveTilt}
                     ledIcon={simLedIcon}
@@ -1283,6 +1389,8 @@ export function MicrobitLabStudio(): React.JSX.Element {
                     onSelectPin={(pid) => setSelectedPinId(pid)}
                     onSelectAttachment={(id) => setSelectedAttachmentId(id)}
                     onMoveAttachment={(id, pos, rot) => void handleMoveAttachment(id, pos, rot)}
+                    onSelectCadFeature={(id) => setSelectedCadFeatureId(id)}
+                    onMoveCadFeature={(id, pos) => handleMoveCadFeature(id, pos)}
                     onVirtualTrigger={handleVirtualTrigger}
                   />
                   {selectedAttachmentId && (() => {
@@ -1398,12 +1506,15 @@ export function MicrobitLabStudio(): React.JSX.Element {
               printers={cadPrinters}
               dfm={cadDfm}
               prototypeSummary={prototypeSummary}
+              collisionReport={collisionReport}
               selectedFeatureId={selectedCadFeatureId}
               showOverhangHeatmap={showOverhangHeatmap}
               busy={busy}
               onSelectFeature={(id) => setSelectedCadFeatureId(id)}
               onUpdateCadDoc={handleUpdateCadDoc}
               onToggleOverhangHeatmap={() => setShowOverhangHeatmap((v) => !v)}
+              onCheckCollisions={() => void handleCheckCollisions()}
+              onAutoClearCollisions={() => void handleAutoClearCollisions()}
               onBuildProCase={() => void handleBuildProCase()}
               onImportMesh={(f, op) => void handleImportCadMesh(f, op)}
               onAddPhotoFeature={(p) => void handleAddPhotoCadFeature(p)}

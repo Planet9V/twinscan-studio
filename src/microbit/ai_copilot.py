@@ -20,6 +20,11 @@ from typing import Any, Dict, List, Optional, Sequence
 
 import httpx
 
+from src.microbit.cad_kernel import (
+    build_pro_hardware_case_features,
+    check_cad_collisions,
+    sanitize_cad_document,
+)
 from src.microbit.catalog import ACCESSORY_BY_ID, BOARD_PROFILES, MICROBIT_ACCESSORIES, MICROBIT_V2_PINS
 from src.microbit.enclosure_cad import (
     auto_fit_enclosure_config,
@@ -28,6 +33,8 @@ from src.microbit.enclosure_cad import (
     sanitize_enclosure_config,
 )
 from src.microbit.interface_rules import evaluate_interface_connection
+from src.microbit.print_materials import PRINT_MATERIALS, get_material
+from src.microbit.prototype_pack import build_prototype_summary
 
 MAX_LLM_RETRIES = 3
 
@@ -515,6 +522,8 @@ def execute_copilot_cli_command(
     sim_rules = _sanitize_sim_rules(project.get("sim_rules") or [])
     enclosure_cfg = sanitize_enclosure_config(project.get("enclosure_config"))
     custom_shapes = sanitize_custom_shapes(project.get("custom_shapes"))
+    cad_doc = sanitize_cad_document(project.get("cad_document"))
+    cad_updated = False
     ctx = canvas_context or {}
     client_action: Optional[str] = None
 
@@ -525,7 +534,12 @@ def execute_copilot_cli_command(
             "• /add <part> [pin] — place & wire a component (e.g. /add ultrasonic, /add temp, /add servo P0)\n"
             "• /wire <part> <pin> — validate & connect a component pin via electrical rules\n"
             "• /move <part> <x> <y> [z] — move a 3D part to exact millimeter coordinates\n"
-            "• /enclosure [auto|snap|stand|tray|plate|off] [wall_mm] — configure 3D-printable enclosure\n"
+            "• /procase [shell|vents|bosses] — generate parametric CSG enclosure with vents & brass insert bosses\n"
+            "• /split-lid [on|off] [z_mm] — split enclosure into Base + Mating Lid for flat 3D printing\n"
+            "• /material <id> — switch 3D filament/resin (pla_plus, petg, abs, asa, tpu_95a, pa_cf, sla_tough_resin)\n"
+            "• /check-collisions — run 3D boolean interference check (hardware ^ enclosure)\n"
+            "• /pack — verify Prototype Readiness Gates, BOM & download Maker Release .ZIP\n"
+            "• /enclosure [auto|snap|stand|tray|plate|off] [wall_mm] — legacy quick enclosure\n"
             "• /stl — export binary 3D-printer .STL file\n"
             "• /deploy — flash & run code on the real connected board"
         )
@@ -649,6 +663,79 @@ def execute_copilot_cli_command(
                 f"{enclosure_cfg['width_mm']}×{enclosure_cfg['length_mm']}×{enclosure_cfg['height_mm']} mm "
                 f"(wall {enclosure_cfg['wall_mm']} mm). Run /stl to download for your 3D printer!"
             )
+    elif cmd == "/procase":
+        feats = build_pro_hardware_case_features(
+            board_id=board_id,
+            attachments=attachments,
+            material_id=str(cad_doc.get("material_id") or "petg"),
+        )
+        if "novents" in [a.lower() for a in args]:
+            feats = [f for f in feats if f.get("kind") != "vent_grille_array"]
+        if "nobosses" in [a.lower() for a in args]:
+            feats = [f for f in feats if f.get("kind") != "heat_set_boss"]
+        cad_doc["features"] = feats
+        cad_updated = True
+        client_action = "refresh_cad"
+        reply = (
+            f"Generated parametric CSG Pro-Case ({len(feats)} boolean features, "
+            f"material={cad_doc['material_id']}). Open Tab 3 / Print Plate to inspect!"
+        )
+    elif cmd == "/split-lid":
+        mode = args[0].lower() if args else ("off" if cad_doc.get("split_lid_enabled") else "on")
+        cad_doc["split_lid_enabled"] = mode not in {"off", "0", "false", "disable"}
+        if len(args) > 1:
+            try:
+                cad_doc["split_z_mm"] = round(max(6.0, min(180.0, float(args[1]))), 1)
+            except ValueError:
+                pass
+        cad_updated = True
+        client_action = "refresh_cad"
+        state_lbl = f"ON (split Z = {cad_doc['split_z_mm']} mm)" if cad_doc["split_lid_enabled"] else "OFF (single body)"
+        reply = f"Split-Lid Base + Mating Lid set to {state_lbl}. Switch to '4. Print Plate' to see both parts laid flat!"
+    elif cmd == "/material":
+        if not args:
+            reply = f"Usage: /material <id>. Available: {', '.join(PRINT_MATERIALS.keys())}"
+        else:
+            req = args[0].lower().replace("-", "_")
+            if req not in PRINT_MATERIALS:
+                reply = f"Unknown material '{args[0]}'. Available: {', '.join(PRINT_MATERIALS.keys())}"
+            else:
+                mat = get_material(req)
+                cad_doc["material_id"] = req
+                cad_updated = True
+                client_action = "refresh_cad"
+                reply = (
+                    f"Switched 3D-print material to {mat['name']} "
+                    f"(min wall {mat['min_wall_mm']} mm, overhang <= {mat['max_overhang_deg']}°, "
+                    f"shrinkage {mat.get('shrinkage_pct', 0.2)}%, ${mat.get('cost_usd_per_kg', 25.0)}/kg)."
+                )
+    elif cmd in {"/check-collisions", "/collisions", "/collision"}:
+        proj_snap = {**project, "attachments": attachments, "cad_document": cad_doc}
+        rep = check_cad_collisions(proj_snap)
+        if not rep["has_enclosure"]:
+            reply = "No CSG enclosure exists yet. Run /procase first to build a solid enclosure, then re-run /check-collisions."
+        elif rep["ok"]:
+            reply = f"[PASS] 0 collisions across {rep['clear_count']} electronic parts! All components clear the enclosure walls."
+        else:
+            bad = [f"{i['name']} ({i['overlap_volume_mm3']} mm³)" for i in rep["items"] if i["collides"]]
+            reply = (
+                f"[INTERFERENCE] {rep['collision_count']} collision(s) detected ({rep['total_overlap_mm3']} mm³ total): "
+                + ", ".join(bad)
+                + ". Click '1-Click Auto-Clear' in the CAD Studio to carve clearance pockets."
+            )
+    elif cmd == "/pack":
+        proj_snap = {**project, "attachments": attachments, "cad_document": cad_doc}
+        pack = build_prototype_summary(proj_snap)
+        pb = pack["power_budget"]
+        bom = pack["bom"]
+        rd = pack["readiness"]
+        client_action = "download_pack"
+        reply = (
+            f"Prototype Pack [{str(rd.get('status') or 'ready').upper()} · {rd.get('score_pct', 0)}%]: "
+            f"Power {pb.get('total_peak_ma', 0)} mA (PSU >= {pb.get('recommended_psu_ma', 0)} mA), "
+            f"BOM ${bom.get('total_cost_usd', 0):.2f} ({len(bom.get('items') or [])} line items), "
+            f"Wires {len(pack.get('wire_cut_list') or [])} leads. Triggering Maker Release .ZIP download!"
+        )
     elif cmd == "/stl":
         if not enclosure_cfg.get("enabled"):
             enclosure_cfg = auto_fit_enclosure_config(board_id, attachments, custom_shapes, existing=enclosure_cfg)
@@ -661,7 +748,7 @@ def execute_copilot_cli_command(
         reply = f"Unknown CLI command '{cmd}'. Type /help to see all Hardware Lab CLI commands."
 
     code = compile_rules_to_micropython(attachments, sim_rules, project_name=str(project.get("name") or "Prototype"))
-    return {
+    out: Dict[str, Any] = {
         "assistant_reply": reply,
         "attachments": attachments,
         "sim_rules": sim_rules,
@@ -671,6 +758,9 @@ def execute_copilot_cli_command(
         "provider": "hardware_lab_cli",
         "client_action": client_action,
     }
+    if cad_updated:
+        out["cad_document"] = cad_doc
+    return out
 
 
 async def run_microbit_copilot_turn(

@@ -62,6 +62,7 @@ export interface MicrobitAccessorySpec {
   mounting_holes_mm?: number[][];
   cutout_profile?: { face: string; w_mm: number; h_mm: number } | null;
   svg_icon_kind?: string;
+  custom?: boolean;
 }
 
 export interface MicrobitAttachment {
@@ -659,12 +660,82 @@ export async function chatWithMicrobitCopilot(
   ok: boolean;
   assistant_reply: string;
   provider?: string;
-  client_action?: "export_stl" | "deploy" | null;
+  client_action?: "export_stl" | "deploy" | "refresh_cad" | "download_pack" | null;
   project: MicrobitProject;
 }> {
   return mbReq(`/api/microbit/projects/${encodeURIComponent(projectId)}/chat`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ message, canvas_context: canvasContext }),
+  });
+}
+
+export interface CadCollisionItem {
+  id: string;
+  name: string;
+  kind: "board" | "attachment";
+  collides: boolean;
+  overlap_volume_mm3: number;
+  position_mm: [number, number, number];
+  size_mm: [number, number, number];
+  suggested_action: string;
+}
+
+export interface CadCollisionReport {
+  ok: boolean;
+  has_enclosure: boolean;
+  collision_count: number;
+  clear_count: number;
+  total_overlap_mm3: number;
+  colliding_ids: string[];
+  items: CadCollisionItem[];
+}
+
+export async function getCadCollisions(
+  projectId: string,
+  clearanceMm = 0
+): Promise<CadCollisionReport> {
+  return mbReq<CadCollisionReport>(
+    `/api/microbit/projects/${encodeURIComponent(projectId)}/cad/collisions?clearance_mm=${clearanceMm}`
+  );
+}
+
+export async function autoClearCadCollisions(projectId: string): Promise<{
+  ok: boolean;
+  added_cuts: string[];
+  before: CadCollisionReport;
+  after: CadCollisionReport;
+  dfm: CadDfmReport;
+  project: MicrobitProject;
+}> {
+  return mbReq(`/api/microbit/projects/${encodeURIComponent(projectId)}/cad/auto-clear`, {
+    method: "POST",
+  });
+}
+
+export async function createCustomComponent(payload: {
+  name: string;
+  category: string;
+  dimensions_mm: [number, number, number];
+  voltage_v: number;
+  current_ma: number;
+  unit_cost_usd: number;
+  protocol: string;
+  color_hex: string;
+  i2c_address?: string;
+  summary?: string;
+}): Promise<{ ok: boolean; component: MicrobitAccessorySpec; accessories: MicrobitAccessorySpec[] }> {
+  return mbReq("/api/microbit/catalog/custom", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload),
+  });
+}
+
+export async function deleteCustomComponent(
+  partId: string
+): Promise<{ ok: boolean; removed: string; accessories: MicrobitAccessorySpec[] }> {
+  return mbReq(`/api/microbit/catalog/custom/${encodeURIComponent(partId)}`, {
+    method: "DELETE",
   });
 }

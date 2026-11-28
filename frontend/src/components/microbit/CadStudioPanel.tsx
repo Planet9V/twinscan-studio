@@ -30,6 +30,7 @@ import type {
   CadFeatureKind,
   PrintMaterialSpec,
   PrinterProfileSpec,
+  PrototypeSummary,
 } from "@/lib/microbitApi";
 import { cn } from "@/lib/utils";
 
@@ -38,6 +39,7 @@ interface CadStudioPanelProps {
   materials: PrintMaterialSpec[];
   printers: PrinterProfileSpec[];
   dfm: CadDfmReport | null;
+  prototypeSummary?: PrototypeSummary | null;
   selectedFeatureId: string | null;
   busy: string | null;
   onSelectFeature: (id: string | null) => void;
@@ -45,6 +47,7 @@ interface CadStudioPanelProps {
   onBuildProCase: () => void;
   onImportMesh: (file: File, op: CadBooleanOp) => void;
   onExportCad: (fmt: "3mf" | "stl" | "glb") => void;
+  onExportPrototypeZip?: () => void;
 }
 
 export function CadStudioPanel({
@@ -52,6 +55,7 @@ export function CadStudioPanel({
   materials,
   printers,
   dfm,
+  prototypeSummary = null,
   selectedFeatureId,
   busy,
   onSelectFeature,
@@ -59,9 +63,11 @@ export function CadStudioPanel({
   onBuildProCase,
   onImportMesh,
   onExportCad,
+  onExportPrototypeZip,
 }: CadStudioPanelProps): React.JSX.Element {
-  const [tab, setTab] = useState<"tree" | "material" | "io">("tree");
+  const [tab, setTab] = useState<"tree" | "material" | "io" | "pack">("tree");
   const [importOp, setImportOp] = useState<CadBooleanOp>("join");
+  const [checkedSteps, setCheckedSteps] = useState<Record<string, boolean>>({});
   const fileRef = useRef<HTMLInputElement | null>(null);
 
   const selectedFeature = cadDoc.features.find((f) => f.id === selectedFeatureId) || null;
@@ -142,13 +148,48 @@ export function CadStudioPanel({
         </Button>
       </div>
 
-      {/* 3 Clean Engineering Tabs */}
-      <div className="grid grid-cols-3 gap-1 rounded-md border border-white/10 bg-eigenia-shell p-1 font-mono text-[10px]">
+      {/* Compact 4-Gate Engineering Readiness & Stale-Enclosure Impact Alerts */}
+      {prototypeSummary && (
+        <div className="space-y-1.5">
+          <div className="flex flex-wrap items-center gap-1.5 font-mono text-[10px]">
+            {prototypeSummary.readiness.gates.map((g) => (
+              <Badge
+                key={g.id}
+                variant={g.status === "pass" ? "sky" : g.status === "warn" ? "amber" : "fault"}
+                title={g.detail}
+              >
+                {g.label}: {g.detail}
+              </Badge>
+            ))}
+            <Badge variant="neutral">
+              BOM ${prototypeSummary.bom.total_cost_usd.toFixed(2)} · {prototypeSummary.bom.total_mass_g}g
+            </Badge>
+          </div>
+          {prototypeSummary.readiness.impact_alerts.map((al, i) => (
+            <div
+              key={`imp_${i}`}
+              className="flex flex-wrap items-center justify-between gap-2 rounded border border-amber-500/40 bg-amber-950/40 px-2.5 py-1.5 font-mono text-[10px] text-amber-200"
+            >
+              <span className="flex items-center gap-1.5">
+                <AlertTriangle className="h-3.5 w-3.5 shrink-0 text-amber-400" />
+                {al}
+              </span>
+              <Button size="sm" variant="sky" className="h-5 px-2 text-[10px]" onClick={onBuildProCase}>
+                Re-Fit Pro Case
+              </Button>
+            </div>
+          ))}
+        </div>
+      )}
+
+      {/* 4 Clean Engineering Tabs */}
+      <div className="grid grid-cols-2 gap-1 rounded-md border border-white/10 bg-eigenia-shell p-1 font-mono text-[10px] sm:grid-cols-4">
         {(
           [
             { id: "tree", label: `1. Feature Tree (${cadDoc.features.length})` },
             { id: "material", label: "2. Material & DFM" },
-            { id: "io", label: "3. Import / Export (.3MF)" },
+            { id: "io", label: "3. Import / Export" },
+            { id: "pack", label: "4. BOM & Build Pack" },
           ] as const
         ).map((t) => (
           <button
@@ -649,6 +690,149 @@ export function CadStudioPanel({
               </Button>
             </div>
           </div>
+        </div>
+      )}
+
+      {/* TAB 4: UNIFIED BOM, POWER BUDGET, 3D WIRE CUT LIST & 1-CLICK MAKER BUILD PACK (.ZIP) */}
+      {tab === "pack" && (
+        <div className="space-y-3">
+          {!prototypeSummary ? (
+            <div className="rounded-lg border border-dashed border-white/15 bg-eigenia-shell p-4 text-center font-mono text-xs text-eigenia-muted">
+              Loading engineering BOM, power budget, and wire cut list...
+            </div>
+          ) : (
+            <>
+              {/* Top Action Bar: 1-Click Complete Maker Release Pack (.ZIP) */}
+              <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-eigenia-sky/40 bg-eigenia-sky/10 p-2.5">
+                <div className="font-mono text-[10px]">
+                  <div className="font-bold text-white">
+                    Complete Open-Source Hardware Prototype Pack (.ZIP)
+                  </div>
+                  <div className="text-eigenia-muted">
+                    Includes .3MF + .STL + firmware.py + bom.csv + wire_cut_list.csv + ASSEMBLY_AND_BRINGUP.md
+                  </div>
+                </div>
+                {onExportPrototypeZip && (
+                  <Button
+                    size="sm"
+                    variant="default"
+                    disabled={busy !== null}
+                    onClick={onExportPrototypeZip}
+                    className="font-mono text-[10px]"
+                  >
+                    {busy === "zip" ? (
+                      <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                    ) : (
+                      <Download className="h-3.5 w-3.5" />
+                    )}
+                    Download Build Pack (.ZIP)
+                  </Button>
+                )}
+              </div>
+
+              {/* Power Budget + 125% PSU Headroom */}
+              <div className="space-y-1.5 rounded-lg border border-white/10 bg-eigenia-shell p-2.5 font-mono text-[10px]">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <span className="font-bold text-white">
+                    Power Budget · Normal {prototypeSummary.power_budget.total_normal_ma} mA · Peak{" "}
+                    {prototypeSummary.power_budget.total_peak_ma} mA
+                  </span>
+                  <Badge variant={prototypeSummary.power_budget.status === "pass" ? "sky" : "amber"}>
+                    PSU ≥ {prototypeSummary.power_budget.recommended_psu_ma} mA (125%)
+                  </Badge>
+                </div>
+                {prototypeSummary.power_budget.warnings.map((w, i) => (
+                  <div key={`pw_${i}`} className="flex items-start gap-1.5 text-amber-300">
+                    <AlertTriangle className="mt-0.5 h-3 w-3 shrink-0" />
+                    <span>{w}</span>
+                  </div>
+                ))}
+              </div>
+
+              {/* Unified BOM (Electronics + Brass Inserts + Screws + Filament) */}
+              <div className="overflow-x-auto rounded-lg border border-white/10 bg-eigenia-shell">
+                <table className="w-full text-left font-mono text-[10px]">
+                  <thead className="border-b border-white/10 text-eigenia-muted">
+                    <tr>
+                      <th className="px-2 py-1.5">ID</th>
+                      <th className="px-2 py-1.5">Part</th>
+                      <th className="px-2 py-1.5">Qty</th>
+                      <th className="px-2 py-1.5">Mass</th>
+                      <th className="px-2 py-1.5 text-right">Cost</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-white/5 text-slate-200">
+                    {prototypeSummary.bom.items.map((it) => (
+                      <tr key={it.item_id}>
+                        <td className="px-2 py-1 text-eigenia-sky">{it.item_id}</td>
+                        <td className="px-2 py-1">
+                          <div className="font-semibold text-white">{it.name}</div>
+                          <div className="text-[9px] text-eigenia-muted">{it.spec}</div>
+                        </td>
+                        <td className="px-2 py-1">{it.qty}</td>
+                        <td className="px-2 py-1">{it.mass_g}g</td>
+                        <td className="px-2 py-1 text-right">${it.total_cost_usd.toFixed(2)}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                  <tfoot className="border-t border-white/15 font-bold text-white">
+                    <tr>
+                      <td colSpan={3} className="px-2 py-1.5">
+                        Total Prototype ({prototypeSummary.bom.item_count} line items)
+                      </td>
+                      <td className="px-2 py-1.5">{prototypeSummary.bom.total_mass_g}g</td>
+                      <td className="px-2 py-1.5 text-right text-eigenia-orange">
+                        ${prototypeSummary.bom.total_cost_usd.toFixed(2)}
+                      </td>
+                    </tr>
+                  </tfoot>
+                </table>
+              </div>
+
+              {/* 3D Wire Cut List */}
+              {prototypeSummary.wire_cut_list.length > 0 && (
+                <div className="space-y-1 rounded-lg border border-white/10 bg-eigenia-shell p-2.5 font-mono text-[10px]">
+                  <div className="font-bold text-white">
+                    3D Wire Cut List ({prototypeSummary.wire_cut_list.length} leads · +25% slack)
+                  </div>
+                  <div className="max-h-32 space-y-1 overflow-y-auto pr-1">
+                    {prototypeSummary.wire_cut_list.map((w) => (
+                      <div key={w.wire_id} className="flex flex-wrap items-center justify-between gap-2 text-slate-300">
+                        <span className="flex items-center gap-1.5">
+                          <span className="inline-block h-2 w-2 rounded-full" style={{ backgroundColor: w.color }} />
+                          <b className="text-white">{w.wire_id}</b> {w.from} → {w.to}
+                        </span>
+                        <span className="text-eigenia-sky">
+                          {w.length_mm} mm · {w.awg}
+                        </span>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
+
+              {/* Interactive Cold-Test -> Hot-Test Bring-Up Checklist */}
+              <div className="space-y-1.5 rounded-lg border border-white/10 bg-eigenia-shell p-2.5 font-mono text-[10px]">
+                <div className="font-bold text-white">Assembly &amp; Bring-Up Safety Checklist</div>
+                {prototypeSummary.bringup_checklist.map((st) => {
+                  const done = Boolean(checkedSteps[st.id]);
+                  return (
+                    <label key={st.id} className="flex cursor-pointer items-start gap-2 text-slate-300">
+                      <input
+                        type="checkbox"
+                        checked={done}
+                        onChange={() => setCheckedSteps((prev) => ({ ...prev, [st.id]: !prev[st.id] }))}
+                        className="mt-0.5 accent-eigenia-orange"
+                      />
+                      <span className={cn(done && "line-through opacity-55")}>
+                        <b className="text-eigenia-sky">[{st.phase}]</b> {st.text}
+                      </span>
+                    </label>
+                  );
+                })}
+              </div>
+            </>
+          )}
         </div>
       )}
     </div>

@@ -45,12 +45,14 @@ import {
   evaluateProjectCad,
   exportProjectCadFile,
   exportProjectEnclosureStl,
+  exportPrototypePackZip,
   generateMicrobitCode,
   generateProHardwareCase,
   getCadMaterialsCatalog,
   getCadPreviewGlbUrl,
   getMicrobitCatalog,
   getMicrobitHardwareStatus,
+  getPrototypeSummary,
   importCadMeshFile,
   listMicrobitProjects,
   readMicrobitSensors,
@@ -72,6 +74,7 @@ import {
   type MicrobitTrigger,
   type PrintMaterialSpec,
   type PrinterProfileSpec,
+  type PrototypeSummary,
   type StlExportStats,
 } from "@/lib/microbitApi";
 import { cn } from "@/lib/utils";
@@ -203,6 +206,7 @@ export function MicrobitLabStudio(): React.JSX.Element {
   const [cadMaterials, setCadMaterials] = useState<PrintMaterialSpec[]>([]);
   const [cadPrinters, setCadPrinters] = useState<PrinterProfileSpec[]>([]);
   const [cadDfm, setCadDfm] = useState<CadDfmReport | null>(null);
+  const [prototypeSummary, setPrototypeSummary] = useState<PrototypeSummary | null>(null);
   const [selectedCadFeatureId, setSelectedCadFeatureId] = useState<string | null>(null);
   const [cadRev, setCadRev] = useState<number>(1);
   const cadDebounceRef = useRef<number | null>(null);
@@ -236,6 +240,24 @@ export function MicrobitLabStudio(): React.JSX.Element {
   useEffect(() => {
     void hydrate();
   }, [hydrate]);
+
+  // Keep live Engineering BOM, Power Budget, Readiness Gates & Impact Alerts synced
+  useEffect(() => {
+    if (!project?.id) return;
+    let active = true;
+    void getPrototypeSummary(project.id)
+      .then((res) => {
+        if (!active) return;
+        setPrototypeSummary(res);
+        if (res.dfm) setCadDfm(res.dfm);
+      })
+      .catch(() => {
+        // non-fatal
+      });
+    return () => {
+      active = false;
+    };
+  }, [project?.id, project?.updated_at, cadRev]);
 
   useEffect(() => {
     if (!liveTilt) return;
@@ -410,6 +432,26 @@ export function MicrobitLabStudio(): React.JSX.Element {
     },
     [project]
   );
+
+  const handleExportPrototypeZip = useCallback(async () => {
+    if (!project) return;
+    setBusy("zip");
+    setError(null);
+    try {
+      const { blob, filename } = await exportPrototypePackZip(project.id);
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = filename;
+      a.click();
+      URL.revokeObjectURL(url);
+      setNotice(`Downloaded Complete Maker Prototype Pack: ${filename}`);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Prototype Pack ZIP export failed.");
+    } finally {
+      setBusy(null);
+    }
+  }, [project]);
 
   const handleAutoFitEnclosure = useCallback(async () => {
     if (!project) return;
@@ -1148,6 +1190,7 @@ export function MicrobitLabStudio(): React.JSX.Element {
               materials={cadMaterials}
               printers={cadPrinters}
               dfm={cadDfm}
+              prototypeSummary={prototypeSummary}
               selectedFeatureId={selectedCadFeatureId}
               busy={busy}
               onSelectFeature={(id) => setSelectedCadFeatureId(id)}
@@ -1155,6 +1198,7 @@ export function MicrobitLabStudio(): React.JSX.Element {
               onBuildProCase={() => void handleBuildProCase()}
               onImportMesh={(f, op) => void handleImportCadMesh(f, op)}
               onExportCad={(fmt) => void handleExportCad(fmt)}
+              onExportPrototypeZip={() => void handleExportPrototypeZip()}
             />
           )}
 

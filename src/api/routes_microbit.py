@@ -43,6 +43,7 @@ from src.microbit.enclosure_cad import (
 from src.microbit.interface_rules import evaluate_interface_connection
 from src.microbit.print_materials import HEAT_SET_INSERTS, PRINT_MATERIALS, PRINTER_PROFILES
 from src.microbit.project_store import MicrobitProjectStore
+from src.microbit.prototype_pack import build_prototype_release_zip, build_prototype_summary
 
 router = APIRouter(prefix="/api/microbit", tags=["microbit"])
 
@@ -499,6 +500,35 @@ async def export_project_cad_file(request: Request, project_id: str, fmt: str) -
             "Content-Disposition": f'attachment; filename="{safe_name}_{doc["material_id"]}.{clean_fmt}"',
             "X-CAD-DFM": json.dumps({k: v for k, v in dfm.items() if k not in {"material", "printer"}}),
             "Access-Control-Expose-Headers": "X-CAD-DFM, Content-Disposition",
+        },
+    )
+
+
+@router.get("/projects/{project_id}/prototype/summary")
+async def get_project_prototype_summary(request: Request, project_id: str) -> Dict[str, Any]:
+    """Return live 4-gate engineering readiness, power budget, BOM, wire cut list & bring-up checklist."""
+    store = _get_store(request)
+    proj = store.get_project(project_id)
+    if proj is None:
+        raise HTTPException(status_code=404, detail="Hardware project not found.")
+    summary = await asyncio.to_thread(build_prototype_summary, proj)
+    return {"ok": True, **summary}
+
+
+@router.post("/projects/{project_id}/prototype/export.zip")
+async def export_project_prototype_zip(request: Request, project_id: str) -> Response:
+    """Download the complete Open-Source Hardware Maker Release Package (.zip)."""
+    store = _get_store(request)
+    proj = store.get_project(project_id)
+    if proj is None:
+        raise HTTPException(status_code=404, detail="Hardware project not found.")
+    zip_bytes, filename = await asyncio.to_thread(build_prototype_release_zip, proj)
+    return Response(
+        content=zip_bytes,
+        media_type="application/zip",
+        headers={
+            "Content-Disposition": f'attachment; filename="{filename}"',
+            "Access-Control-Expose-Headers": "Content-Disposition",
         },
     )
 

@@ -518,6 +518,72 @@ export async function exportProjectCadFile(
   return { blob, filename: m ? m[1] : `cad_enclosure.${fmt}` };
 }
 
+export interface PrototypeSummary {
+  ok?: boolean;
+  readiness: {
+    overall: "pass" | "warn" | "fail";
+    gates: Array<{ id: string; label: string; status: "pass" | "warn" | "fail"; detail: string }>;
+    impact_alerts: string[];
+  };
+  power_budget: {
+    status: "pass" | "warn" | "fail";
+    rows: Array<{ component: string; rail: string; normal_ma: number; peak_ma: number; basis: string }>;
+    ext_3v3_peak_ma: number;
+    rail_3v3_limit_ma: number;
+    ext_5v_peak_ma: number;
+    rail_5v_limit_ma: number;
+    total_normal_ma: number;
+    total_peak_ma: number;
+    recommended_psu_ma: number;
+    warnings: string[];
+  };
+  bom: {
+    items: Array<{
+      item_id: string;
+      category: string;
+      name: string;
+      spec: string;
+      qty: number;
+      mass_g: number;
+      unit_cost_usd: number;
+      total_cost_usd: number;
+      basis: string;
+    }>;
+    item_count: number;
+    total_cost_usd: number;
+    total_mass_g: number;
+  };
+  wire_cut_list: Array<{
+    wire_id: string;
+    from: string;
+    to: string;
+    color: string;
+    awg: string;
+    length_mm: number;
+    connector: string;
+  }>;
+  dfm: CadDfmReport | null;
+  bringup_checklist: Array<{ id: string; phase: string; text: string }>;
+}
+
+export async function getPrototypeSummary(projectId: string): Promise<PrototypeSummary> {
+  return mbReq<PrototypeSummary>(`/api/microbit/projects/${encodeURIComponent(projectId)}/prototype/summary`);
+}
+
+export async function exportPrototypePackZip(
+  projectId: string
+): Promise<{ blob: Blob; filename: string }> {
+  const res = await fetch(
+    `${API_URL}/api/microbit/projects/${encodeURIComponent(projectId)}/prototype/export.zip`,
+    { method: "POST" }
+  );
+  if (!res.ok) throw new Error(`Prototype Pack ZIP export failed (HTTP ${res.status})`);
+  const blob = await res.blob();
+  const disp = res.headers.get("Content-Disposition") || "";
+  const m = disp.match(/filename="([^"]+)"/);
+  return { blob, filename: m ? m[1] : `prototype_pack_${projectId}.zip` };
+}
+
 export async function deleteMicrobitProject(projectId: string): Promise<{ ok: boolean }> {
   return mbReq(`/api/microbit/projects/${encodeURIComponent(projectId)}`, { method: "DELETE" });
 }

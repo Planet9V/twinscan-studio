@@ -183,7 +183,7 @@ export function MicrobitLabStudio(): React.JSX.Element {
   // 3-View CAD & Enclosure Studio State
   const [viewMode, setViewMode] = useState<"physical" | "schematic" | "structure">("physical");
   const [renderMode, setRenderMode] = useState<RenderMaterialMode>("solid");
-  const [transformMode, setTransformMode] = useState<"translate" | "rotate">("translate");
+  const [snapMm, setSnapMm] = useState<number>(2.54);
   const [selectedAttachmentId, setSelectedAttachmentId] = useState<string | null>(null);
   const [showWires, setShowWires] = useState<boolean>(true);
   const [stlStats, setStlStats] = useState<StlExportStats | null>(null);
@@ -820,31 +820,27 @@ export function MicrobitLabStudio(): React.JSX.Element {
                   </div>
 
                   <div className="flex items-center gap-1">
-                    <span className="text-eigenia-muted">3D Gizmo:</span>
-                    {(["translate", "rotate"] as const).map((tm) => (
+                    <span className="text-eigenia-muted">Grid Snap:</span>
+                    {[
+                      { v: 1, label: "1mm" },
+                      { v: 2.54, label: "2.54mm" },
+                      { v: 5, label: "5mm" },
+                      { v: 0, label: "Free" },
+                    ].map((s) => (
                       <button
-                        key={tm}
+                        key={s.label}
                         type="button"
-                        onClick={() => setTransformMode(tm)}
+                        onClick={() => setSnapMm(s.v)}
                         className={cn(
-                          "rounded border px-2 py-0.5 uppercase transition",
-                          transformMode === tm
+                          "rounded border px-1.5 py-0.5 transition",
+                          snapMm === s.v
                             ? "border-eigenia-orange bg-eigenia-orange/20 text-eigenia-orange"
                             : "border-white/10 text-eigenia-muted hover:text-white"
                         )}
                       >
-                        {tm === "translate" ? "Move" : "Rotate"}
+                        {s.label}
                       </button>
                     ))}
-                    {selectedAttachmentId && (
-                      <button
-                        type="button"
-                        onClick={() => setSelectedAttachmentId(null)}
-                        className="rounded border border-white/15 px-1.5 py-0.5 text-white hover:bg-white/10"
-                      >
-                        Deselect
-                      </button>
-                    )}
                   </div>
                 </div>
               )}
@@ -896,7 +892,7 @@ export function MicrobitLabStudio(): React.JSX.Element {
                     attachments={project.attachments}
                     selectedPinId={selectedPinId}
                     selectedAttachmentId={selectedAttachmentId}
-                    transformMode={transformMode}
+                    snapMm={snapMm}
                     renderMode={renderMode}
                     showWires={showWires}
                     showEnclosure={viewMode === "structure" || Boolean(project.enclosure_config?.enabled)}
@@ -938,6 +934,15 @@ export function MicrobitLabStudio(): React.JSX.Element {
                           <button type="button" onClick={() => nudge(0, -5, 0)} className="rounded border border-white/15 px-1.5 py-0.5 text-white hover:bg-white/10">Y-</button>
                           <button type="button" onClick={() => nudge(0, 5, 0)} className="rounded border border-white/15 px-1.5 py-0.5 text-white hover:bg-white/10">Y+</button>
                           <button type="button" onClick={() => nudge(0, 0, 5)} className="rounded border border-white/15 px-1.5 py-0.5 text-white hover:bg-white/10">Z+</button>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              void handleMoveAttachment(selAtt.id, p as [number, number, number], [r[0], (r[1] + 90) % 360, r[2]])
+                            }
+                            className="rounded border border-eigenia-sky/50 px-1.5 py-0.5 text-eigenia-sky hover:bg-eigenia-sky/20"
+                          >
+                            Rot 90°
+                          </button>
                           <button type="button" onClick={() => setSelectedAttachmentId(null)} className="rounded border border-eigenia-orange/50 px-1.5 py-0.5 text-eigenia-orange hover:bg-eigenia-orange/20">Done</button>
                         </div>
                       </div>

@@ -9,6 +9,7 @@ import time
 import uuid
 from typing import Any, Dict, List, Optional
 
+from src.microbit.cad_kernel import default_cad_document, sanitize_cad_document
 from src.microbit.catalog import STARTER_TEMPLATES, validate_project_wiring
 from src.microbit.enclosure_cad import (
     compute_layout_envelope,
@@ -74,6 +75,7 @@ def _default_project(name: str = "micro:bit v2.2 Interactive Prototype") -> Dict
         "sim_rules": sim_rules,
         "enclosure_config": default_enclosure_config(),
         "custom_shapes": [],
+        "cad_document": default_cad_document(),
         "chat_history": [],
         "code": STARTER_TEMPLATES[0]["code"],
         "created_at": now,
@@ -138,6 +140,7 @@ class MicrobitProjectStore:
         out["attachments"] = norm_atts
         out["enclosure_config"] = sanitize_enclosure_config(out.get("enclosure_config"))
         out["custom_shapes"] = sanitize_custom_shapes(out.get("custom_shapes"))
+        out["cad_document"] = sanitize_cad_document(out.get("cad_document"))
         out["envelope"] = compute_layout_envelope(board_id, norm_atts, out["custom_shapes"])
         out["wiring"] = validate_project_wiring(norm_atts, board_id=board_id)
         return out

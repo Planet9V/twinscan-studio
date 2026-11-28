@@ -153,6 +153,98 @@ export interface ConnectionValidationResult {
   auto_secondary_pin?: string | null;
 }
 
+export type CadBooleanOp = "join" | "cut" | "intersect";
+export type CadFeatureKind =
+  | "shell_enclosure"
+  | "box"
+  | "rounded_box"
+  | "cylinder"
+  | "cone"
+  | "sphere"
+  | "torus"
+  | "l_bracket"
+  | "vent_grille_array"
+  | "heat_set_boss"
+  | "imported_mesh"
+  | "photo_relief";
+
+export interface CadFeature {
+  id: string;
+  name: string;
+  kind: CadFeatureKind;
+  operation: CadBooleanOp;
+  enabled: boolean;
+  size_mm: [number, number, number];
+  position_mm: [number, number, number];
+  rotation_deg: [number, number, number];
+  wall_mm?: number;
+  corner_radius_mm?: number;
+  insert_size?: string;
+  slot_count?: number;
+  mesh_file_id?: string | null;
+  mesh_filename?: string | null;
+  scale?: number;
+  heightmap_b64?: string | null;
+}
+
+export interface CadDocument {
+  material_id: string;
+  printer_id: string;
+  nozzle_mm: number;
+  infill_pct: number;
+  apply_shrinkage: boolean;
+  features: CadFeature[];
+}
+
+export interface PrintMaterialSpec {
+  id: string;
+  name: string;
+  process: string;
+  density_g_cm3: number;
+  shrinkage_pct: number;
+  hdt_c: number;
+  min_wall_mm: number;
+  max_overhang_deg: number;
+  snap_tolerance_mm: number;
+  nozzle_temp_c: number;
+  bed_temp_c: number;
+  cost_usd_per_kg: number;
+  color_hex: string;
+  roughness: number;
+  metalness: number;
+  clearcoat: number;
+  transmission: number;
+  notes: string;
+}
+
+export interface PrinterProfileSpec {
+  id: string;
+  name: string;
+  bed_mm: [number, number, number];
+  enclosed: boolean;
+}
+
+export interface CadDfmReport {
+  status: "pass" | "warn" | "fail";
+  material?: PrintMaterialSpec;
+  printer?: PrinterProfileSpec;
+  is_watertight: boolean;
+  triangle_count: number;
+  vertex_count: number;
+  bounding_box_mm: [number, number, number];
+  volume_cm3: number;
+  mass_g: number;
+  estimated_cost_usd: number;
+  estimated_print_min: number;
+  overhang_pct: number;
+  needs_supports: boolean;
+  shrinkage_scale: number;
+  feature_count?: number;
+  feature_errors?: string[];
+  errors: string[];
+  warnings: string[];
+}
+
 export interface MicrobitWiringStep {
   step: string;
   accessory: string;
@@ -206,6 +298,7 @@ export interface MicrobitProject {
   sim_rules?: MicrobitSimRule[];
   enclosure_config?: EnclosureConfig;
   custom_shapes?: Custom3DShape[];
+  cad_document?: CadDocument;
   envelope?: LayoutEnvelope;
   chat_history?: MicrobitChatMessage[];
   code: string;
@@ -290,6 +383,7 @@ export async function updateMicrobitProject(
     attachments: MicrobitAttachment[];
     enclosure_config: EnclosureConfig;
     custom_shapes: Custom3DShape[];
+    cad_document: CadDocument;
     code: string;
   }>
 ): Promise<{ project: MicrobitProject }> {
@@ -365,6 +459,63 @@ export async function validateInterfaceConnection(payload: {
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(payload),
   });
+}
+
+export async function getCadMaterialsCatalog(): Promise<{
+  ok: boolean;
+  materials: PrintMaterialSpec[];
+  printers: PrinterProfileSpec[];
+}> {
+  return mbReq("/api/microbit/cad/materials");
+}
+
+export async function generateProHardwareCase(
+  projectId: string
+): Promise<{ ok: boolean; dfm: CadDfmReport; project: MicrobitProject }> {
+  return mbReq(`/api/microbit/projects/${encodeURIComponent(projectId)}/cad/pro-case`, {
+    method: "POST",
+  });
+}
+
+export async function evaluateProjectCad(
+  projectId: string
+): Promise<{ ok: boolean; dfm: CadDfmReport }> {
+  return mbReq(`/api/microbit/projects/${encodeURIComponent(projectId)}/cad/evaluate`, {
+    method: "POST",
+  });
+}
+
+export async function importCadMeshFile(
+  projectId: string,
+  file: File,
+  operation: CadBooleanOp = "join"
+): Promise<{ ok: boolean; feature: CadFeature; project: MicrobitProject }> {
+  const form = new FormData();
+  form.append("file", file);
+  form.append("operation", operation);
+  return mbReq(`/api/microbit/projects/${encodeURIComponent(projectId)}/cad/import-mesh`, {
+    method: "POST",
+    body: form,
+  });
+}
+
+export function getCadPreviewGlbUrl(projectId: string, revision: number): string {
+  return `${API_URL}/api/microbit/projects/${encodeURIComponent(projectId)}/cad/preview.glb?rev=${revision}`;
+}
+
+export async function exportProjectCadFile(
+  projectId: string,
+  fmt: "3mf" | "stl" | "glb"
+): Promise<{ blob: Blob; filename: string }> {
+  const res = await fetch(
+    `${API_URL}/api/microbit/projects/${encodeURIComponent(projectId)}/cad/export/${fmt}`,
+    { method: "POST" }
+  );
+  if (!res.ok) throw new Error(`CAD ${fmt.toUpperCase()} export failed (HTTP ${res.status})`);
+  const blob = await res.blob();
+  const disp = res.headers.get("Content-Disposition") || "";
+  const m = disp.match(/filename="([^"]+)"/);
+  return { blob, filename: m ? m[1] : `cad_enclosure.${fmt}` };
 }
 
 export async function deleteMicrobitProject(projectId: string): Promise<{ ok: boolean }> {

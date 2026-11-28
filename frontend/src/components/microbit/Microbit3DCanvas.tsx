@@ -11,6 +11,7 @@ import { OutlinePass } from "three/examples/jsm/postprocessing/OutlinePass.js";
 import { UnrealBloomPass } from "three/examples/jsm/postprocessing/UnrealBloomPass.js";
 import { OutputPass } from "three/examples/jsm/postprocessing/OutputPass.js";
 import { SMAAPass } from "three/examples/jsm/postprocessing/SMAAPass.js";
+import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
 import {
   buildPbrAccessory,
   buildPbrControllerBoard,
@@ -20,6 +21,7 @@ import {
 } from "@/components/microbit/PbrHardwareFactory";
 import type {
   BoardId,
+  CadFeature,
   Custom3DShape,
   EnclosureConfig,
   MicrobitAccessorySpec,
@@ -27,6 +29,7 @@ import type {
   MicrobitLiveSensors,
   MicrobitPinSpec,
   MicrobitTrigger,
+  PrintMaterialSpec,
 } from "@/lib/microbitApi";
 
 export type RenderMaterialMode = "solid" | "translucent" | "wireframe";
@@ -50,6 +53,9 @@ interface Microbit3DCanvasProps {
   showEnclosure?: boolean;
   enclosureConfig?: EnclosureConfig | null;
   customShapes?: Custom3DShape[];
+  cadPreviewGlbUrl?: string | null;
+  cadMaterial?: PrintMaterialSpec | null;
+  selectedCadFeature?: CadFeature | null;
   liveSensors: MicrobitLiveSensors | null;
   liveTiltEnabled: boolean;
   ledIcon: string;
@@ -156,6 +162,9 @@ export const Microbit3DCanvas = React.forwardRef<Microbit3DHandle, Microbit3DCan
       showEnclosure = true,
       enclosureConfig = null,
       customShapes = [],
+      cadPreviewGlbUrl = null,
+      cadMaterial = null,
+      selectedCadFeature = null,
       liveSensors,
       liveTiltEnabled,
       ledIcon,
@@ -189,6 +198,8 @@ export const Microbit3DCanvas = React.forwardRef<Microbit3DHandle, Microbit3DCan
     const wiresGroupRef = useRef<THREE.Group | null>(null);
     const guidesGroupRef = useRef<THREE.Group | null>(null);
     const enclosureGroupRef = useRef<THREE.Group | null>(null);
+    const cadSolidGroupRef = useRef<THREE.Group | null>(null);
+    const cadGhostGroupRef = useRef<THREE.Group | null>(null);
     const cadEdgesGroupRef = useRef<THREE.Group | null>(null);
     const attachmentObjByIdRef = useRef<Map<string, THREE.Group>>(new Map());
     const servoHornsRef = useRef<THREE.Group[]>([]);
@@ -425,6 +436,14 @@ export const Microbit3DCanvas = React.forwardRef<Microbit3DHandle, Microbit3DCan
       const encGroup = new THREE.Group();
       enclosureGroupRef.current = encGroup;
       scene.add(encGroup);
+
+      const cadSolidGroup = new THREE.Group();
+      cadSolidGroupRef.current = cadSolidGroup;
+      scene.add(cadSolidGroup);
+
+      const cadGhostGroup = new THREE.Group();
+      cadGhostGroupRef.current = cadGhostGroup;
+      scene.add(cadGhostGroup);
 
       const cadEdgesGroup = new THREE.Group();
       cadEdgesGroupRef.current = cadEdgesGroup;
@@ -913,6 +932,97 @@ export const Microbit3DCanvas = React.forwardRef<Microbit3DHandle, Microbit3DCan
       enableShadows(encGroup);
     }, [enclosureConfig, customShapes, renderMode, showEnclosure]);
 
+    // Stream EXACT manifold3d boolean-cut .GLB solid into the studio viewport with real material PBR!
+    useEffect(() => {
+      const solidGroup = cadSolidGroupRef.current;
+      if (!solidGroup) return;
+      solidGroup.clear();
+      if (!showEnclosure || !cadPreviewGlbUrl) return;
+
+      let cancelled = false;
+      const loader = new GLTFLoader();
+      const mat = cadMaterial;
+      const isTrans = renderMode === "translucent" || (mat?.transmission ?? 0) > 0.1;
+      const pbrMat = new THREE.MeshPhysicalMaterial({
+        color: new THREE.Color(mat?.color_hex || "#38bdf8"),
+        roughness: mat?.roughness ?? 0.35,
+        metalness: mat?.metalness ?? 0.05,
+        clearcoat: mat?.clearcoat ?? 0.3,
+        transparent: isTrans,
+        opacity: renderMode === "translucent" ? 0.38 : (mat?.transmission ?? 0) > 0.1 ? 0.72 : 0.96,
+      });
+
+      loader.load(
+        cadPreviewGlbUrl,
+        (gltf) => {
+          if (cancelled || !cadSolidGroupRef.current) return;
+          gltf.scene.traverse((obj) => {
+            if (obj instanceof THREE.Mesh) {
+              obj.material = pbrMat;
+              obj.castShadow = true;
+              obj.receiveShadow = true;
+              if (renderMode === "wireframe") {
+                obj.visible = false;
+              }
+            }
+          });
+          cadSolidGroupRef.current.clear();
+          cadSolidGroupRef.current.add(gltf.scene);
+          // Refresh clean CAD feature edges if in wireframe mode
+          if (renderMode === "wireframe" && cadEdgesGroupRef.current) {
+            gltf.scene.updateMatrixWorld(true);
+            gltf.scene.traverse((obj) => {
+              if (obj instanceof THREE.Mesh) {
+                const line = new THREE.LineSegments(
+                  new THREE.EdgesGeometry(obj.geometry, 26),
+                  new THREE.LineBasicMaterial({ color: 0x38bdf8, transparent: true, opacity: 0.78 })
+                );
+                line.applyMatrix4(obj.matrixWorld);
+                cadEdgesGroupRef.current?.add(line);
+              }
+            });
+          }
+        },
+        undefined,
+        () => {
+          // silent fallback if preview not ready
+        }
+      );
+
+      return () => {
+        cancelled = true;
+      };
+    }, [cadPreviewGlbUrl, cadMaterial, showEnclosure, renderMode]);
+
+    // Render translucent red/orange ghost cutter tool when editing a CUT/INTERSECT CAD feature
+    useEffect(() => {
+      const ghost = cadGhostGroupRef.current;
+      if (!ghost) return;
+      ghost.clear();
+      if (!selectedCadFeature || !selectedCadFeature.enabled) return;
+      if (selectedCadFeature.operation === "join") return;
+      const [w, l, h] = selectedCadFeature.size_mm;
+      const [px, py, pz] = selectedCadFeature.position_mm;
+      const [rx, ry, rz] = selectedCadFeature.rotation_deg;
+      const geo =
+        selectedCadFeature.kind === "cylinder"
+          ? new THREE.CylinderGeometry((w / 10) * 0.5, (w / 10) * 0.5, h / 10, 24)
+          : new THREE.BoxGeometry(w / 10, h / 10, l / 10);
+      const color = selectedCadFeature.operation === "cut" ? 0xef4444 : 0xa855f7;
+      const mesh = new THREE.Mesh(
+        geo,
+        new THREE.MeshBasicMaterial({ color, transparent: true, opacity: 0.24, depthWrite: false })
+      );
+      const edges = new THREE.LineSegments(
+        new THREE.EdgesGeometry(geo, 20),
+        new THREE.LineBasicMaterial({ color, transparent: true, opacity: 0.9 })
+      );
+      mesh.add(edges);
+      mesh.position.set(px / 10, pz / 10 + (h / 10) * 0.5, -py / 10);
+      mesh.rotation.set(THREE.MathUtils.degToRad(rx), THREE.MathUtils.degToRad(rz), THREE.MathUtils.degToRad(ry));
+      ghost.add(mesh);
+    }, [selectedCadFeature]);
+
     // Apply Solid / Translucent / Clean CAD Wireframe (EdgesGeometry, ZERO glare/bloom/triangles!)
     useEffect(() => {
       const scene = sceneRef.current;
@@ -984,7 +1094,8 @@ export const Microbit3DCanvas = React.forwardRef<Microbit3DHandle, Microbit3DCan
       apply(boardGroupRef.current, 0x94a3b8, 0.82);
       apply(attachmentsGroupRef.current, 0xe2e8f0, 0.88);
       apply(enclosureGroupRef.current, 0x38bdf8, 0.65);
-    }, [renderMode, attachments, enclosureConfig, customShapes, showEnclosure]);
+      apply(cadSolidGroupRef.current, 0x38bdf8, 0.78);
+    }, [renderMode, attachments, enclosureConfig, customShapes, showEnclosure, cadPreviewGlbUrl]);
 
     return (
       <div className="relative h-full w-full" style={{ cursor: cursorStyle }}>

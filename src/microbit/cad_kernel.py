@@ -1,0 +1,570 @@
+"""Professional CSG Boolean CAD Kernel powered by manifold3d + trimesh.
+
+Evaluates a chronological Fusion 360 / Onshape-style Parametric Feature Tree
+with guaranteed-watertight solid boolean operations (``join``, ``cut``,
+``intersect``), supports imported ``.STL`` / ``.OBJ`` / ``.GLB`` meshes,
+M2/M2.5/M3 brass heat-set insert bosses, ventilation grille arrays,
+auto hardware cutouts, and exports ``.GLB`` (live viewport), ``.3MF``,
+and binary ``.STL`` (with optional material shrinkage compensation).
+"""
+
+from __future__ import annotations
+
+import io
+import math
+import os
+import sys
+import uuid
+import zipfile
+from pathlib import Path
+from typing import Any, Dict, List, Optional, Sequence, Tuple
+
+import manifold3d as m3d
+import numpy as np
+import trimesh
+
+from src.microbit.catalog import ACCESSORY_BY_ID, BOARD_PROFILES
+from src.microbit.enclosure_cad import compute_layout_envelope, _heightmap_b64_to_trimesh
+from src.microbit.print_materials import HEAT_SET_INSERTS, analyze_mesh_dfm, get_material
+
+CAD_IMPORTS_DIR = Path(os.environ.get("CAD_IMPORTS_DIR", "data/uploads/cad_imports"))
+MAX_IMPORT_BYTES = 25 * 1024 * 1024
+MAX_IMPORT_TRIANGLES = 250_000
+MAX_FEATURES = 48
+
+VALID_OPERATIONS = frozenset({"join", "cut", "intersect"})
+VALID_FEATURE_KINDS = frozenset(
+    {
+        "shell_enclosure",
+        "box",
+        "rounded_box",
+        "cylinder",
+        "cone",
+        "sphere",
+        "torus",
+        "l_bracket",
+        "vent_grille_array",
+        "heat_set_boss",
+        "imported_mesh",
+        "photo_relief",
+    }
+)
+
+
+def default_cad_document() -> Dict[str, Any]:
+    """Return default engineering CAD document state for a project."""
+    return {
+        "material_id": "petg",
+        "printer_id": "bambu_x1c",
+        "nozzle_mm": 0.4,
+        "infill_pct": 25,
+        "apply_shrinkage": False,
+        "features": [],
+    }
+
+
+def sanitize_cad_document(raw: Optional[Dict[str, Any]]) -> Dict[str, Any]:
+    """Validate and clamp a project's CAD Feature Tree document."""
+    doc = default_cad_document()
+    if not isinstance(raw, dict):
+        return doc
+    if isinstance(raw.get("material_id"), str):
+        doc["material_id"] = raw["material_id"]
+    if isinstance(raw.get("printer_id"), str):
+        doc["printer_id"] = raw["printer_id"]
+    doc["nozzle_mm"] = round(max(0.2, min(1.2, float(raw.get("nozzle_mm", 0.4)))), 2)
+    doc["infill_pct"] = int(max(10, min(100, int(raw.get("infill_pct", 25)))))
+    doc["apply_shrinkage"] = bool(raw.get("apply_shrinkage", False))
+
+    clean_feats: List[Dict[str, Any]] = []
+    for item in (raw.get("features") or [])[:MAX_FEATURES]:
+        if not isinstance(item, dict):
+            continue
+        kind = str(item.get("kind") or "box").strip().lower()
+        if kind not in VALID_FEATURE_KINDS:
+            kind = "box"
+        op = str(item.get("operation") or "join").strip().lower()
+        if op not in VALID_OPERATIONS:
+            op = "join"
+        sz = item.get("size_mm") or [30.0, 30.0, 15.0]
+        pos = item.get("position_mm") or [0.0, 0.0, 0.0]
+        rot = item.get("rotation_deg") or [0.0, 0.0, 0.0]
+        clean_feats.append(
+            {
+                "id": str(item.get("id") or f"ft_{uuid.uuid4().hex[:6]}"),
+                "name": str(item.get("name") or kind.replace("_", " ").title())[:64],
+                "kind": kind,
+                "operation": op,
+                "enabled": bool(item.get("enabled", True)),
+                "size_mm": [
+                    round(max(1.0, min(350.0, float(sz[0]))), 2),
+                    round(max(1.0, min(350.0, float(sz[1]))), 2),
+                    round(max(1.0, min(250.0, float(sz[2]))), 2),
+                ],
+                "position_mm": [
+                    round(float(pos[0]), 2),
+                    round(float(pos[1]), 2),
+                    round(float(pos[2]), 2),
+                ],
+                "rotation_deg": [
+                    round(float(rot[0]), 1),
+                    round(float(rot[1]), 1),
+                    round(float(rot[2]), 1),
+                ],
+                "wall_mm": round(max(1.0, min(8.0, float(item.get("wall_mm", 2.4)))), 2),
+                "corner_radius_mm": round(max(0.0, min(20.0, float(item.get("corner_radius_mm", 3.0)))), 2),
+                "insert_size": str(item.get("insert_size") or "M3"),
+                "slot_count": int(max(2, min(16, int(item.get("slot_count", 5))))),
+                "mesh_file_id": item.get("mesh_file_id"),
+                "mesh_filename": item.get("mesh_filename"),
+                "scale": round(max(0.05, min(20.0, float(item.get("scale", 1.0)))), 3),
+                "heightmap_b64": item.get("heightmap_b64"),
+            }
+        )
+    doc["features"] = clean_feats
+    return doc
+
+
+def _trimesh_to_manifold(mesh: trimesh.Trimesh) -> m3d.Manifold:
+    """Convert a Trimesh into a guaranteed-watertight manifold3d.Manifold with auto-repair."""
+    t = mesh.copy()
+    if not t.is_watertight:
+        try:
+            t.merge_vertices()
+            trimesh.repair.fix_normals(t)
+            trimesh.repair.fill_holes(t)
+        except Exception:
+            pass
+    verts = np.ascontiguousarray(t.vertices, dtype=np.float32)
+    faces = np.ascontiguousarray(t.faces, dtype=np.uint32)
+    mf = m3d.Manifold(m3d.Mesh(vert_properties=verts, tri_verts=faces))
+    if mf.is_empty():
+        # Convex hull fallback for severely broken imported STLs (Objection S1)
+        hull = t.convex_hull
+        mf = m3d.Manifold(
+            m3d.Mesh(
+                vert_properties=np.ascontiguousarray(hull.vertices, dtype=np.float32),
+                tri_verts=np.ascontiguousarray(hull.faces, dtype=np.uint32),
+            )
+        )
+    return mf
+
+
+def _manifold_to_trimesh(mf: m3d.Manifold) -> trimesh.Trimesh:
+    """Convert a manifold3d.Manifold back into a Trimesh."""
+    m_mesh = mf.to_mesh()
+    verts = np.asarray(m_mesh.vert_properties)[:, :3]
+    faces = np.asarray(m_mesh.tri_verts)
+    return trimesh.Trimesh(vertices=verts, faces=faces, process=True)
+
+
+def _rounded_box_manifold(w: float, l: float, h: float, r: float) -> m3d.Manifold:
+    """Create a smooth vertically-filleted rounded box Manifold centered at XY=0, Z in [0, h]."""
+    rad = max(0.0, min(r, min(w, l) * 0.45))
+    if rad < 0.25:
+        return m3d.Manifold.cube([w, l, h], center=True).translate([0.0, 0.0, h * 0.5])
+    # Extrude 2D rounded rectangle polygon
+    pts: List[Tuple[float, float]] = []
+    segs = 6
+    corners = [
+        (w * 0.5 - rad, l * 0.5 - rad, 0.0),
+        (-w * 0.5 + rad, l * 0.5 - rad, math.pi * 0.5),
+        (-w * 0.5 + rad, -l * 0.5 + rad, math.pi),
+        (w * 0.5 - rad, -l * 0.5 + rad, math.pi * 1.5),
+    ]
+    for cx, cy, start_a in corners:
+        for i in range(segs + 1):
+            a = start_a + (i / segs) * (math.pi * 0.5)
+            pts.append((cx + math.cos(a) * rad, cy + math.sin(a) * rad))
+    cs = m3d.CrossSection([np.array(pts, dtype=np.float64)])
+    return m3d.Manifold.extrude(cs, h)
+
+
+def _build_feature_manifold(feat: Dict[str, Any]) -> Tuple[m3d.Manifold, Optional[m3d.Manifold]]:
+    """Build primary solid Manifold (and optional secondary bore-cut Manifold for heat-set bosses)."""
+    kind = feat["kind"]
+    w, l, h = feat["size_mm"]
+    px, py, pz = feat["position_mm"]
+    rx, ry, rz = feat["rotation_deg"]
+    wall = float(feat.get("wall_mm", 2.4))
+    rad = float(feat.get("corner_radius_mm", 3.0))
+    # Epsilon overshoot for CUT features to prevent coplanar zero-thickness skins (Objection S3)
+    eps = 0.4 if feat["operation"] == "cut" else 0.0
+
+    bore_cut: Optional[m3d.Manifold] = None
+
+    if kind == "shell_enclosure":
+        outer = _rounded_box_manifold(w, l, h, rad)
+        inner_w = max(2.0, w - 2.0 * wall)
+        inner_l = max(2.0, l - 2.0 * wall)
+        inner_h = max(2.0, h - wall + 0.5)
+        inner = _rounded_box_manifold(inner_w, inner_l, inner_h, max(0.0, rad - wall * 0.6))
+        inner = inner.translate([0.0, 0.0, wall])
+        solid = outer - inner
+    elif kind == "rounded_box":
+        solid = _rounded_box_manifold(w + eps, l + eps, h + eps, rad)
+    elif kind == "cylinder":
+        solid = m3d.Manifold.cylinder(h + eps, (w + eps) * 0.5, (w + eps) * 0.5, 36, center=False)
+    elif kind == "cone":
+        solid = m3d.Manifold.cylinder(h + eps, (w + eps) * 0.5, max(0.2, (l + eps) * 0.15), 36, center=False)
+    elif kind == "sphere":
+        solid = m3d.Manifold.sphere((w + eps) * 0.5, 32).translate([0.0, 0.0, (w + eps) * 0.5])
+    elif kind == "torus":
+        major_r = max(2.0, w * 0.35)
+        minor_r = max(1.0, h * 0.25)
+        tm = trimesh.creation.torus(major_radius=major_r, minor_radius=minor_r, major_sections=32, minor_sections=16)
+        solid = _trimesh_to_manifold(tm).translate([0.0, 0.0, minor_r])
+    elif kind == "l_bracket":
+        leg1 = m3d.Manifold.cube([w, l, wall], center=True).translate([0.0, 0.0, wall * 0.5])
+        leg2 = m3d.Manifold.cube([w, wall, h], center=True).translate([0.0, -l * 0.5 + wall * 0.5, h * 0.5])
+        solid = leg1 + leg2
+    elif kind == "vent_grille_array":
+        slots = int(feat.get("slot_count", 5))
+        slot_w = max(1.6, (w / max(1, slots)) * 0.52)
+        pitch = w / max(1, slots)
+        parts = []
+        for i in range(slots):
+            sx = -w * 0.5 + pitch * (i + 0.5)
+            parts.append(
+                _rounded_box_manifold(slot_w, l + eps, h + eps, min(slot_w * 0.45, 1.0)).translate([sx, 0.0, 0.0])
+            )
+        solid = m3d.Manifold.batch_boolean(parts, m3d.OpType.Add)
+    elif kind == "heat_set_boss":
+        ins = HEAT_SET_INSERTS.get(str(feat.get("insert_size") or "M3"), HEAT_SET_INSERTS["M3"])
+        boss_r = max(ins["boss_od_mm"] * 0.5, w * 0.5)
+        hole_r = ins["hole_d_mm"] * 0.5
+        solid = m3d.Manifold.cylinder(h, boss_r, boss_r, 28, center=False)
+        bore_h = min(h + 0.6, ins["depth_mm"] + 1.0)
+        bore_cut = m3d.Manifold.cylinder(bore_h, hole_r, hole_r, 24, center=False).translate(
+            [0.0, 0.0, max(0.0, h - bore_h + 0.3)]
+        )
+    elif kind == "imported_mesh" and feat.get("mesh_file_id"):
+        solid = load_imported_mesh_manifold(str(feat["mesh_file_id"]), scale=float(feat.get("scale", 1.0)))
+    elif kind == "photo_relief" and feat.get("heightmap_b64"):
+        tm = _heightmap_b64_to_trimesh(str(feat["heightmap_b64"]), w, l, h)
+        solid = _trimesh_to_manifold(tm).translate([0.0, 0.0, h * 0.5])
+    else:
+        solid = m3d.Manifold.cube([w + eps, l + eps, h + eps], center=True).translate([0.0, 0.0, (h + eps) * 0.5])
+
+    if rx or ry or rz:
+        solid = solid.rotate([rx, ry, rz])
+        if bore_cut is not None:
+            bore_cut = bore_cut.rotate([rx, ry, rz])
+
+    solid = solid.translate([px, py, pz])
+    if bore_cut is not None:
+        bore_cut = bore_cut.translate([px, py, pz])
+    return solid, bore_cut
+
+
+def save_imported_mesh_file(filename: str, raw_bytes: bytes) -> Dict[str, Any]:
+    """Validate, repair, and persist an uploaded ``.STL``/``.OBJ``/``.GLB`` CAD mesh on disk."""
+    if len(raw_bytes) > MAX_IMPORT_BYTES:
+        raise ValueError(f"Uploaded mesh exceeds 25 MB limit ({len(raw_bytes) // (1024 * 1024)} MB).")
+    ext = Path(filename).suffix.lower() or ".stl"
+    if ext not in {".stl", ".obj", ".glb", ".gltf", ".ply"}:
+        raise ValueError(f"Unsupported mesh format '{ext}'. Expected .stl, .obj, .glb, or .ply.")
+
+    loaded = trimesh.load(trimesh.util.wrap_as_stream(raw_bytes), file_type=ext.lstrip("."))
+    if isinstance(loaded, trimesh.Scene):
+        geoms = [g for g in loaded.geometry.values() if isinstance(g, trimesh.Trimesh)]
+        if not geoms:
+            raise ValueError("Uploaded scene contains no triangle meshes.")
+        mesh = trimesh.util.concatenate(geoms)
+    elif isinstance(loaded, trimesh.Trimesh):
+        mesh = loaded
+    else:
+        raise ValueError("Unable to parse uploaded 3D file as a triangle mesh.")
+
+    if len(mesh.faces) > MAX_IMPORT_TRIANGLES:
+        raise ValueError(f"Mesh has {len(mesh.faces):,} triangles (limit: {MAX_IMPORT_TRIANGLES:,}).")
+
+    # Center XY and rest bottom on Z=0 for predictable CAD placement
+    bounds = mesh.bounds
+    cx = float((bounds[0][0] + bounds[1][0]) * 0.5)
+    cy = float((bounds[0][1] + bounds[1][1]) * 0.5)
+    min_z = float(bounds[0][2])
+    mesh.apply_translation([-cx, -cy, -min_z])
+
+    CAD_IMPORTS_DIR.mkdir(parents=True, exist_ok=True)
+    file_id = f"cad_{uuid.uuid4().hex[:10]}"
+    out_path = CAD_IMPORTS_DIR / f"{file_id}.stl"
+    mesh.export(out_path)
+    extents = [round(float(mesh.bounds[1][i] - mesh.bounds[0][i]), 1) for i in range(3)]
+    return {
+        "mesh_file_id": file_id,
+        "mesh_filename": Path(filename).name[:64],
+        "size_mm": extents,
+        "triangle_count": int(len(mesh.faces)),
+        "is_watertight": bool(mesh.is_watertight),
+    }
+
+
+def load_imported_mesh_manifold(file_id: str, scale: float = 1.0) -> m3d.Manifold:
+    """Load a persisted imported CAD mesh as a watertight Manifold."""
+    safe_id = "".join(c for c in file_id if c.isalnum() or c in "_-")
+    path = CAD_IMPORTS_DIR / f"{safe_id}.stl"
+    if not path.exists():
+        raise FileNotFoundError(f"Imported mesh '{safe_id}' not found.")
+    mesh = trimesh.load(path, force="mesh")
+    if scale != 1.0:
+        mesh.apply_scale(scale)
+    return _trimesh_to_manifold(mesh)
+
+
+def build_pro_hardware_case_features(
+    board_id: str,
+    attachments: Sequence[Dict[str, Any]],
+    material_id: str = "petg",
+) -> List[Dict[str, Any]]:
+    """Generate a real multi-step Fusion-style Feature Tree around the placed hardware.
+
+    Creates:
+    1. Rounded hollowed enclosure shell (sized to envelope + material wall)
+    2. M3 Brass Heat-Set Insert standoff bosses at board mounting holes
+    3. Real boolean CUT port/sensor openings (USB, Ultrasonic twin eyes, AHT10 vent)
+    4. Real boolean CUT cooling ventilation grille array on the side wall
+    """
+    mat = get_material(material_id)
+    wall = max(2.4, float(mat["min_wall_mm"]) + 1.0)
+    env = compute_layout_envelope(board_id, attachments, (), clearance_mm=4.0)
+    w = round(env["size_mm"][0] + 2.0 * wall, 1)
+    l = round(env["size_mm"][1] + 2.0 * wall, 1)
+    h = round(max(26.0, env["size_mm"][2] + wall), 1)
+    cx, cy = float(env["center_mm"][0]), float(env["center_mm"][1])
+
+    features: List[Dict[str, Any]] = [
+        {
+            "id": f"ft_{uuid.uuid4().hex[:6]}",
+            "name": "Base Shell Enclosure",
+            "kind": "shell_enclosure",
+            "operation": "join",
+            "enabled": True,
+            "size_mm": [w, l, h],
+            "position_mm": [cx, cy, 0.0],
+            "rotation_deg": [0.0, 0.0, 0.0],
+            "wall_mm": wall,
+            "corner_radius_mm": 4.0,
+        },
+        {
+            "id": f"ft_{uuid.uuid4().hex[:6]}",
+            "name": "USB / Power Port Cutout",
+            "kind": "rounded_box",
+            "operation": "cut",
+            "enabled": True,
+            "size_mm": [14.0, wall + 4.0, 9.0],
+            "position_mm": [0.0, cy + l * 0.5 - wall * 0.5, wall + 4.0],
+            "rotation_deg": [0.0, 0.0, 0.0],
+            "corner_radius_mm": 1.5,
+        },
+        {
+            "id": f"ft_{uuid.uuid4().hex[:6]}",
+            "name": "Side Cooling Vent Grille",
+            "kind": "vent_grille_array",
+            "operation": "cut",
+            "enabled": True,
+            "size_mm": [min(36.0, l * 0.48), wall + 4.0, max(8.0, h * 0.42)],
+            "position_mm": [cx + w * 0.5 - wall * 0.5, cy, wall + 5.0],
+            "rotation_deg": [0.0, 0.0, 90.0],
+            "slot_count": 6,
+        },
+    ]
+
+    # Add M3 Heat-Set Insert bosses for up to 4 corner standoffs
+    board = BOARD_PROFILES.get(board_id) or BOARD_PROFILES["microbit_v2"]
+    holes = (board.get("mounting_holes_mm") or [[-16.0, 16.5], [16.0, 16.5]])[:4]
+    for idx, hole in enumerate(holes):
+        features.append(
+            {
+                "id": f"ft_{uuid.uuid4().hex[:6]}",
+                "name": f"M3 Heat-Set Boss #{idx + 1}",
+                "kind": "heat_set_boss",
+                "operation": "join",
+                "enabled": True,
+                "size_mm": [7.4, 7.4, 6.0],
+                "position_mm": [round(float(hole[0]), 1), round(float(hole[1]), 1), wall],
+                "rotation_deg": [0.0, 0.0, 0.0],
+                "insert_size": "M3",
+            }
+        )
+
+    # Add real sensor cutouts for attached Hiwonder modules (e.g. Ultrasonic twin eyes!)
+    for att in attachments:
+        acc_id = str(att.get("accessory_id") or "")
+        pos = att.get("position_mm") or [0.0, -34.0, 0.0]
+        if acc_id == "hiwonder_ultrasonic_v56":
+            for side, dx in (("Left", -12.8), ("Right", 12.8)):
+                features.append(
+                    {
+                        "id": f"ft_{uuid.uuid4().hex[:6]}",
+                        "name": f"Ultrasonic {side} Eye Bore",
+                        "kind": "cylinder",
+                        "operation": "cut",
+                        "enabled": True,
+                        "size_mm": [16.6, 16.6, wall + 6.0],
+                        "position_mm": [round(float(pos[0]) + dx, 1), cy - l * 0.5 + wall * 0.5, wall + 9.0],
+                        "rotation_deg": [90.0, 0.0, 0.0],
+                    }
+                )
+        elif acc_id == "hiwonder_temp_hum_v11":
+            features.append(
+                {
+                    "id": f"ft_{uuid.uuid4().hex[:6]}",
+                    "name": "AHT10 Airflow Vent Cutout",
+                    "kind": "vent_grille_array",
+                    "operation": "cut",
+                    "enabled": True,
+                    "size_mm": [20.0, wall + 4.0, 10.0],
+                    "position_mm": [round(float(pos[0]), 1), cy - l * 0.5 + wall * 0.5, wall + 6.0],
+                    "rotation_deg": [0.0, 0.0, 0.0],
+                    "slot_count": 4,
+                }
+            )
+
+    return features
+
+
+def evaluate_cad_document(
+    cad_doc: Dict[str, Any],
+    *,
+    board_id: str = "microbit_v2",
+) -> Tuple[trimesh.Trimesh, Dict[str, Any], List[str]]:
+    """Evaluate the chronological CSG Feature Tree into a watertight Trimesh + DFM report.
+
+    Returns:
+        Tuple of ``(evaluated_trimesh, dfm_report_dict, feature_errors_list)``.
+    """
+    doc = sanitize_cad_document(cad_doc)
+    enabled = [f for f in doc["features"] if f.get("enabled", True)]
+    feature_errors: List[str] = []
+
+    current: Optional[m3d.Manifold] = None
+    primary_wall = 2.4
+
+    for feat in enabled:
+        if feat["kind"] == "shell_enclosure":
+            primary_wall = float(feat.get("wall_mm", 2.4))
+        try:
+            solid, bore_cut = _build_feature_manifold(feat)
+            op = feat["operation"]
+            if current is None:
+                if op == "cut":
+                    feature_errors.append(f"Feature '{feat['name']}' is a CUT with no base solid before it.")
+                    continue
+                current = solid
+            elif op == "join":
+                current = current + solid
+            elif op == "cut":
+                current = current - solid
+            elif op == "intersect":
+                current = current ^ solid
+
+            if bore_cut is not None and current is not None:
+                current = current - bore_cut
+        except Exception as exc:
+            sys.stderr.write(f"[cad_kernel] Feature '{feat.get('name')}' failed: {exc}\n")
+            feature_errors.append(f"{feat.get('name')}: {exc}")
+
+    if current is None or current.is_empty():
+        mesh = trimesh.creation.box(extents=[10.0, 10.0, 2.0])
+    else:
+        mesh = _manifold_to_trimesh(current)
+
+    dfm = analyze_mesh_dfm(
+        mesh,
+        material_id=doc["material_id"],
+        printer_id=doc["printer_id"],
+        board_id=board_id,
+        wall_mm=primary_wall,
+        nozzle_mm=float(doc["nozzle_mm"]),
+        infill_pct=int(doc["infill_pct"]),
+    )
+    dfm["feature_count"] = len(enabled)
+    dfm["feature_errors"] = feature_errors
+    return mesh, dfm, feature_errors
+
+
+def _export_3mf_bytes(mesh: trimesh.Trimesh, model_name: str = "Eigenia CAD Solid") -> bytes:
+    """Serialize a watertight Trimesh to a valid 3MF Core Spec v1.2.3 ZIP archive (millimeters)."""
+    verts = mesh.vertices
+    faces = mesh.faces
+    v_lines = [f'          <vertex x="{v[0]:.4f}" y="{v[1]:.4f}" z="{v[2]:.4f}" />' for v in verts]
+    t_lines = [f'          <triangle v1="{int(f[0])}" v2="{int(f[1])}" v3="{int(f[2])}" />' for f in faces]
+    model_xml = (
+        '<?xml version="1.0" encoding="UTF-8"?>\n'
+        '<model unit="millimeter" xml:lang="en-US" xmlns="http://schemas.microsoft.com/3dmanufacturing/core/2015/02">\n'
+        "  <resources>\n"
+        f'    <object id="1" name="{model_name}" type="model">\n'
+        "      <mesh>\n"
+        "        <vertices>\n"
+        + "\n".join(v_lines)
+        + "\n        </vertices>\n"
+        "        <triangles>\n"
+        + "\n".join(t_lines)
+        + "\n        </triangles>\n"
+        "      </mesh>\n"
+        "    </object>\n"
+        "  </resources>\n"
+        "  <build>\n"
+        '    <item objectid="1" />\n'
+        "  </build>\n"
+        "</model>\n"
+    )
+    content_types = (
+        '<?xml version="1.0" encoding="UTF-8"?>\n'
+        '<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">\n'
+        '  <Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml" />\n'
+        '  <Default Extension="model" ContentType="application/vnd.ms-package.3dmanufacturing-3dmodel+xml" />\n'
+        "</Types>\n"
+    )
+    rels = (
+        '<?xml version="1.0" encoding="UTF-8"?>\n'
+        '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">\n'
+        '  <Relationship Target="/3D/3dmodel.model" Id="rel0" Type="http://schemas.microsoft.com/3dmanufacturing/2013/01/3dmodel" />\n'
+        "</Relationships>\n"
+    )
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w", compression=zipfile.ZIP_DEFLATED) as zf:
+        zf.writestr("[Content_Types].xml", content_types)
+        zf.writestr("_rels/.rels", rels)
+        zf.writestr("3D/3dmodel.model", model_xml)
+    return buf.getvalue()
+
+
+def export_cad_mesh(
+    cad_doc: Dict[str, Any],
+    *,
+    board_id: str = "microbit_v2",
+    fmt: str = "stl",
+    for_viewport_glb: bool = False,
+) -> Tuple[bytes, Dict[str, Any]]:
+    """Export the evaluated CSG CAD solid to ``.stl``, ``.3mf``, or ``.glb``.
+
+    When ``for_viewport_glb=True``, scales from mm to Three.js studio units (``0.1``)
+    and rotates from CAD Z-up to Three.js Y-up so it drops straight onto the ESD mat
+    with exact 1:1 hardware alignment!
+    """
+    doc = sanitize_cad_document(cad_doc)
+    mesh, dfm, _ = evaluate_cad_document(doc, board_id=board_id)
+
+    out_mesh = mesh.copy()
+    if doc.get("apply_shrinkage") and not for_viewport_glb:
+        out_mesh.apply_scale(float(dfm["shrinkage_scale"]))
+
+    if for_viewport_glb:
+        # CAD (X, Y, Z-up) in mm -> Three.js Studio (X, Y-up, -Z) in 10mm units
+        mat_rot = trimesh.transformations.rotation_matrix(-math.pi * 0.5, [1, 0, 0])
+        out_mesh.apply_transform(mat_rot)
+        out_mesh.apply_scale(0.1)
+        mat_spec = get_material(doc["material_id"])
+        hex_c = str(mat_spec.get("color_hex") or "#38bdf8").lstrip("#")
+        rgb = [int(hex_c[i : i + 2], 16) for i in (0, 2, 4)]
+        out_mesh.visual.face_colors = np.array([rgb[0], rgb[1], rgb[2], 235], dtype=np.uint8)
+        return bytes(out_mesh.export(file_type="glb")), dfm
+
+    f = fmt.lower().lstrip(".")
+    if f == "3mf":
+        return _export_3mf_bytes(out_mesh), dfm
+    if f not in {"stl", "glb"}:
+        f = "stl"
+    return bytes(out_mesh.export(file_type=f)), dfm

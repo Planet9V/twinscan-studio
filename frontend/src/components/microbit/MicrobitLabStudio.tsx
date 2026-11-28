@@ -35,22 +35,31 @@ import {
 } from "@/components/microbit/Microbit3DCanvas";
 import { ComponentToolbar } from "@/components/microbit/ComponentToolbar";
 import { ElectronicSchematicView } from "@/components/microbit/ElectronicSchematicView";
-import { EnclosureModelingPanel } from "@/components/microbit/EnclosureModelingPanel";
+import { CadStudioPanel } from "@/components/microbit/CadStudioPanel";
 import {
   autoFitProjectEnclosure,
   chatWithMicrobitCopilot,
   createMicrobitProject,
   createPhoto3DShape,
   deployMicrobitCode,
+  evaluateProjectCad,
+  exportProjectCadFile,
   exportProjectEnclosureStl,
   generateMicrobitCode,
+  generateProHardwareCase,
+  getCadMaterialsCatalog,
+  getCadPreviewGlbUrl,
   getMicrobitCatalog,
   getMicrobitHardwareStatus,
+  importCadMeshFile,
   listMicrobitProjects,
   readMicrobitSensors,
   runMicrobitSelfTest,
   updateMicrobitProject,
   type BoardId,
+  type CadBooleanOp,
+  type CadDfmReport,
+  type CadDocument,
   type Custom3DShape,
   type CustomShapeKind,
   type EnclosureConfig,
@@ -61,6 +70,8 @@ import {
   type MicrobitLiveSensors,
   type MicrobitProject,
   type MicrobitTrigger,
+  type PrintMaterialSpec,
+  type PrinterProfileSpec,
   type StlExportStats,
 } from "@/lib/microbitApi";
 import { cn } from "@/lib/utils";
@@ -188,16 +199,27 @@ export function MicrobitLabStudio(): React.JSX.Element {
   const [showWires, setShowWires] = useState<boolean>(true);
   const [stlStats, setStlStats] = useState<StlExportStats | null>(null);
 
+  // Pro CSG Boolean CAD Studio State
+  const [cadMaterials, setCadMaterials] = useState<PrintMaterialSpec[]>([]);
+  const [cadPrinters, setCadPrinters] = useState<PrinterProfileSpec[]>([]);
+  const [cadDfm, setCadDfm] = useState<CadDfmReport | null>(null);
+  const [selectedCadFeatureId, setSelectedCadFeatureId] = useState<string | null>(null);
+  const [cadRev, setCadRev] = useState<number>(1);
+  const cadDebounceRef = useRef<number | null>(null);
+
   const hydrate = useCallback(async (selectId?: string) => {
     try {
-      const [cat, projRes, hw] = await Promise.all([
+      const [cat, projRes, hw, cadCat] = await Promise.all([
         getMicrobitCatalog(),
         listMicrobitProjects(),
         getMicrobitHardwareStatus(),
+        getCadMaterialsCatalog().catch(() => ({ ok: true, materials: [], printers: [] })),
       ]);
       setCatalog(cat);
       setProjects(projRes.projects || []);
       setHwStatus(hw);
+      setCadMaterials(cadCat.materials || []);
+      setCadPrinters(cadCat.printers || []);
       const chosen =
         (selectId ? projRes.projects.find((p) => p.id === selectId) : null) ||
         projRes.projects[0] ||
@@ -295,6 +317,95 @@ export function MicrobitLabStudio(): React.JSX.Element {
         setProject(res.project);
       } catch (err) {
         setError(err instanceof Error ? err.message : "Failed to update enclosure.");
+      }
+    },
+    [project]
+  );
+
+  const handleUpdateCadDoc = useCallback(
+    (nextDoc: CadDocument) => {
+      if (!project) return;
+      setProject({ ...project, cad_document: nextDoc });
+      if (cadDebounceRef.current) window.clearTimeout(cadDebounceRef.current);
+      const pid = project.id;
+      cadDebounceRef.current = window.setTimeout(() => {
+        void updateMicrobitProject(pid, { cad_document: nextDoc })
+          .then(async (res) => {
+            setProject(res.project);
+            setCadRev((r) => r + 1);
+            const ev = await evaluateProjectCad(pid);
+            setCadDfm(ev.dfm);
+          })
+          .catch((err) => {
+            setError(err instanceof Error ? err.message : "Failed updating CAD document.");
+          });
+      }, 250);
+    },
+    [project]
+  );
+
+  const handleBuildProCase = useCallback(async () => {
+    if (!project) return;
+    setBusy("procase");
+    setError(null);
+    try {
+      const res = await generateProHardwareCase(project.id);
+      setProject(res.project);
+      setCadDfm(res.dfm);
+      setCadRev((r) => r + 1);
+      setViewMode("structure");
+      setRenderMode("translucent");
+      setNotice(
+        `Built Pro CSG Hardware Case (${res.project.cad_document?.features.length || 0} boolean features, ${res.dfm.mass_g}g, $${res.dfm.estimated_cost_usd.toFixed(2)}).`
+      );
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Pro Case generation failed.");
+    } finally {
+      setBusy(null);
+    }
+  }, [project]);
+
+  const handleImportCadMesh = useCallback(
+    async (file: File, op: CadBooleanOp) => {
+      if (!project) return;
+      setBusy("import");
+      setError(null);
+      try {
+        const res = await importCadMeshFile(project.id, file, op);
+        setProject(res.project);
+        setSelectedCadFeatureId(res.feature.id);
+        setCadRev((r) => r + 1);
+        const ev = await evaluateProjectCad(project.id);
+        setCadDfm(ev.dfm);
+        setViewMode("structure");
+        setNotice(`Imported ${file.name} into CSG Feature Tree (${op.toUpperCase()}).`);
+      } catch (err) {
+        setError(err instanceof Error ? err.message : "Mesh import failed.");
+      } finally {
+        setBusy(null);
+      }
+    },
+    [project]
+  );
+
+  const handleExportCad = useCallback(
+    async (fmt: "3mf" | "stl" | "glb") => {
+      if (!project) return;
+      setBusy("stl");
+      setError(null);
+      try {
+        const { blob, filename } = await exportProjectCadFile(project.id, fmt);
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement("a");
+        a.href = url;
+        a.download = filename;
+        a.click();
+        URL.revokeObjectURL(url);
+        setNotice(`Exported watertight ${fmt.toUpperCase()}: ${filename}`);
+      } catch (err) {
+        setError(err instanceof Error ? err.message : `Export ${fmt.toUpperCase()} failed.`);
+      } finally {
+        setBusy(null);
       }
     },
     [project]
@@ -895,9 +1006,26 @@ export function MicrobitLabStudio(): React.JSX.Element {
                     snapMm={snapMm}
                     renderMode={renderMode}
                     showWires={showWires}
-                    showEnclosure={viewMode === "structure" || Boolean(project.enclosure_config?.enabled)}
-                    enclosureConfig={project.enclosure_config || null}
+                    showEnclosure={
+                      viewMode === "structure" ||
+                      Boolean(project.enclosure_config?.enabled) ||
+                      (project.cad_document?.features?.length ?? 0) > 0
+                    }
+                    enclosureConfig={
+                      (project.cad_document?.features?.length ?? 0) > 0 ? null : project.enclosure_config || null
+                    }
                     customShapes={project.custom_shapes || []}
+                    cadPreviewGlbUrl={
+                      (project.cad_document?.features?.length ?? 0) > 0
+                        ? getCadPreviewGlbUrl(project.id, cadRev)
+                        : null
+                    }
+                    cadMaterial={
+                      cadMaterials.find((m) => m.id === project.cad_document?.material_id) || null
+                    }
+                    selectedCadFeature={
+                      project.cad_document?.features?.find((f) => f.id === selectedCadFeatureId) || null
+                    }
                     liveSensors={liveSensors}
                     liveTiltEnabled={liveTilt}
                     ledIcon={simLedIcon}
@@ -1013,19 +1141,20 @@ export function MicrobitLabStudio(): React.JSX.Element {
             </CardContent>
           </Card>
 
-          {/* 3D Printer Enclosure & Custom Shape Modeling Studio */}
-          {project.enclosure_config && (
-            <EnclosureModelingPanel
-              enclosure={project.enclosure_config}
-              customShapes={project.custom_shapes || []}
-              stlStats={stlStats}
+          {/* Pro CSG Boolean CAD & 3D-Printing Engineering Studio */}
+          {project.cad_document && (
+            <CadStudioPanel
+              cadDoc={project.cad_document}
+              materials={cadMaterials}
+              printers={cadPrinters}
+              dfm={cadDfm}
+              selectedFeatureId={selectedCadFeatureId}
               busy={busy}
-              onUpdateEnclosure={(next) => void handleUpdateEnclosure(next)}
-              onAutoFit={() => void handleAutoFitEnclosure()}
-              onExportStl={() => void handleExportStl()}
-              onAddShape={(kind, sz, name) => void handleAddCustomShape(kind, sz, name)}
-              onRemoveShape={(id) => void handleRemoveCustomShape(id)}
-              onCreatePhotoShape={(p) => void handleCreatePhotoShape(p)}
+              onSelectFeature={(id) => setSelectedCadFeatureId(id)}
+              onUpdateCadDoc={handleUpdateCadDoc}
+              onBuildProCase={() => void handleBuildProCase()}
+              onImportMesh={(f, op) => void handleImportCadMesh(f, op)}
+              onExportCad={(fmt) => void handleExportCad(fmt)}
             />
           )}
 

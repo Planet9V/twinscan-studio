@@ -9,7 +9,7 @@ import sys
 import uuid
 from typing import Any, Dict, List, Optional
 
-from fastapi import APIRouter, HTTPException, Request, Response
+from fastapi import APIRouter, File, Form, HTTPException, Request, Response, UploadFile
 from pydantic import BaseModel, Field
 
 from src.microbit.bridge import (
@@ -17,6 +17,13 @@ from src.microbit.bridge import (
     probe_microbit_hardware,
     read_microbit_live_sensors,
     resolve_microbit_host,
+)
+from src.microbit.cad_kernel import (
+    build_pro_hardware_case_features,
+    evaluate_cad_document,
+    export_cad_mesh,
+    sanitize_cad_document,
+    save_imported_mesh_file,
 )
 from src.microbit.catalog import (
     ACCESSORY_BY_ID,
@@ -34,6 +41,7 @@ from src.microbit.enclosure_cad import (
     sanitize_enclosure_config,
 )
 from src.microbit.interface_rules import evaluate_interface_connection
+from src.microbit.print_materials import HEAT_SET_INSERTS, PRINT_MATERIALS, PRINTER_PROFILES
 from src.microbit.project_store import MicrobitProjectStore
 
 router = APIRouter(prefix="/api/microbit", tags=["microbit"])
@@ -81,6 +89,7 @@ class UpdateMicrobitProjectRequest(BaseModel):
     sim_rules: Optional[List[Dict[str, Any]]] = Field(default=None)
     enclosure_config: Optional[Dict[str, Any]] = Field(default=None)
     custom_shapes: Optional[List[Dict[str, Any]]] = Field(default=None)
+    cad_document: Optional[Dict[str, Any]] = Field(default=None)
     code: Optional[str] = Field(default=None, max_length=20000)
 
 
@@ -195,6 +204,8 @@ async def update_microbit_project(
         proj["enclosure_config"] = sanitize_enclosure_config(payload.enclosure_config)
     if payload.custom_shapes is not None:
         proj["custom_shapes"] = sanitize_custom_shapes(payload.custom_shapes)
+    if payload.cad_document is not None:
+        proj["cad_document"] = sanitize_cad_document(payload.cad_document)
     saved = store.save_project(proj)
     return {"ok": True, "project": saved}
 
@@ -348,6 +359,148 @@ async def create_shape_from_photo(
     proj["custom_shapes"] = sanitize_custom_shapes(shapes)
     saved = store.save_project(proj)
     return {"ok": True, "shape": shape, "project": saved}
+
+
+@router.get("/cad/materials")
+async def get_cad_materials_and_printers() -> Dict[str, Any]:
+    """Return 3D-printing engineering materials, printer build volumes, and heat-set insert specs."""
+    return {
+        "ok": True,
+        "materials": list(PRINT_MATERIALS.values()),
+        "printers": list(PRINTER_PROFILES.values()),
+        "heat_set_inserts": HEAT_SET_INSERTS,
+    }
+
+
+@router.post("/projects/{project_id}/cad/pro-case")
+async def generate_pro_hardware_case(request: Request, project_id: str) -> Dict[str, Any]:
+    """Generate a real CSG Boolean Feature Tree (Shell + M3 Heat-Set Bosses + Auto Cutouts + Vents)."""
+    store = _get_store(request)
+    proj = store.get_project(project_id)
+    if proj is None:
+        raise HTTPException(status_code=404, detail="Hardware project not found.")
+    doc = sanitize_cad_document(proj.get("cad_document"))
+    doc["features"] = build_pro_hardware_case_features(
+        str(proj.get("board_id") or "microbit_v2"),
+        proj.get("attachments") or [],
+        material_id=doc["material_id"],
+    )
+    proj["cad_document"] = doc
+    _, dfm, _ = await asyncio.to_thread(evaluate_cad_document, doc, board_id=str(proj.get("board_id") or "microbit_v2"))
+    saved = store.save_project(proj)
+    return {"ok": True, "dfm": dfm, "project": saved}
+
+
+@router.post("/projects/{project_id}/cad/import-mesh")
+async def import_cad_mesh_feature(
+    request: Request,
+    project_id: str,
+    file: UploadFile = File(...),
+    operation: str = Form("join"),
+) -> Dict[str, Any]:
+    """Import an external .STL, .OBJ, or .GLB mesh into the project's CSG Feature Tree."""
+    store = _get_store(request)
+    proj = store.get_project(project_id)
+    if proj is None:
+        raise HTTPException(status_code=404, detail="Hardware project not found.")
+    raw = await file.read()
+    try:
+        meta = await asyncio.to_thread(save_imported_mesh_file, file.filename or "import.stl", raw)
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    doc = sanitize_cad_document(proj.get("cad_document"))
+    op = operation.strip().lower()
+    if op not in {"join", "cut", "intersect"}:
+        op = "join"
+    feat = {
+        "id": f"ft_{uuid.uuid4().hex[:6]}",
+        "name": f"Import: {meta['mesh_filename']}",
+        "kind": "imported_mesh",
+        "operation": op,
+        "enabled": True,
+        "size_mm": meta["size_mm"],
+        "position_mm": [0.0, 0.0, 0.0],
+        "rotation_deg": [0.0, 0.0, 0.0],
+        "mesh_file_id": meta["mesh_file_id"],
+        "mesh_filename": meta["mesh_filename"],
+        "scale": 1.0,
+    }
+    doc["features"].append(feat)
+    proj["cad_document"] = sanitize_cad_document(doc)
+    saved = store.save_project(proj)
+    return {"ok": True, "imported": meta, "feature": feat, "project": saved}
+
+
+@router.post("/projects/{project_id}/cad/evaluate")
+async def evaluate_project_cad(request: Request, project_id: str) -> Dict[str, Any]:
+    """Evaluate the CSG Feature Tree and return full DFM printability telemetry."""
+    store = _get_store(request)
+    proj = store.get_project(project_id)
+    if proj is None:
+        raise HTTPException(status_code=404, detail="Hardware project not found.")
+    doc = sanitize_cad_document(proj.get("cad_document"))
+    _, dfm, _ = await asyncio.to_thread(
+        evaluate_cad_document,
+        doc,
+        board_id=str(proj.get("board_id") or "microbit_v2"),
+    )
+    return {"ok": True, "dfm": dfm}
+
+
+@router.get("/projects/{project_id}/cad/preview.glb")
+async def get_project_cad_preview_glb(request: Request, project_id: str) -> Response:
+    """Stream the exact manifold3d boolean-evaluated CAD solid as a Three.js-ready .GLB."""
+    store = _get_store(request)
+    proj = store.get_project(project_id)
+    if proj is None:
+        raise HTTPException(status_code=404, detail="Hardware project not found.")
+    doc = sanitize_cad_document(proj.get("cad_document"))
+    glb_bytes, dfm = await asyncio.to_thread(
+        export_cad_mesh,
+        doc,
+        board_id=str(proj.get("board_id") or "microbit_v2"),
+        fmt="glb",
+        for_viewport_glb=True,
+    )
+    return Response(
+        content=glb_bytes,
+        media_type="model/gltf-binary",
+        headers={
+            "Cache-Control": "no-store",
+            "X-CAD-DFM": json.dumps({k: v for k, v in dfm.items() if k not in {"material", "printer"}}),
+            "Access-Control-Expose-Headers": "X-CAD-DFM",
+        },
+    )
+
+
+@router.post("/projects/{project_id}/cad/export/{fmt}")
+async def export_project_cad_file(request: Request, project_id: str, fmt: str) -> Response:
+    """Export the evaluated CSG solid as .3mf, .stl, or .glb (with optional shrinkage compensation)."""
+    store = _get_store(request)
+    proj = store.get_project(project_id)
+    if proj is None:
+        raise HTTPException(status_code=404, detail="Hardware project not found.")
+    clean_fmt = fmt.lower().lstrip(".")
+    if clean_fmt not in {"stl", "3mf", "glb"}:
+        raise HTTPException(status_code=400, detail="Supported formats: stl, 3mf, glb.")
+    doc = sanitize_cad_document(proj.get("cad_document"))
+    data, dfm = await asyncio.to_thread(
+        export_cad_mesh,
+        doc,
+        board_id=str(proj.get("board_id") or "microbit_v2"),
+        fmt=clean_fmt,
+        for_viewport_glb=False,
+    )
+    safe_name = "".join(c if c.isalnum() or c in "-_" else "_" for c in str(proj.get("name") or "cad_enclosure"))[:40]
+    return Response(
+        content=data,
+        media_type="application/octet-stream",
+        headers={
+            "Content-Disposition": f'attachment; filename="{safe_name}_{doc["material_id"]}.{clean_fmt}"',
+            "X-CAD-DFM": json.dumps({k: v for k, v in dfm.items() if k not in {"material", "printer"}}),
+            "Access-Control-Expose-Headers": "X-CAD-DFM, Content-Disposition",
+        },
+    )
 
 
 @router.post("/validate-connection")

@@ -33,6 +33,7 @@ from src.microbit.enclosure_cad import (
     sanitize_custom_shapes,
     sanitize_enclosure_config,
 )
+from src.microbit.interface_rules import evaluate_interface_connection
 from src.microbit.project_store import MicrobitProjectStore
 
 router = APIRouter(prefix="/api/microbit", tags=["microbit"])
@@ -92,6 +93,17 @@ class PhotoShapeRequest(BaseModel):
     length_mm: float = Field(default=42.0, ge=5.0, le=250.0)
     height_mm: float = Field(default=8.0, ge=2.0, le=80.0)
     invert: bool = Field(default=False)
+
+
+class ValidateConnectionRequest(BaseModel):
+    """Evaluate whether a board pin/interface can be connected to a module port."""
+
+    board_id: str = Field(default="microbit_v2", max_length=32)
+    accessory_id: str = Field(..., max_length=48)
+    target_pin: str = Field(..., max_length=24)
+    target_role: str = Field(default="signal", max_length=16)
+    attachment_id: Optional[str] = Field(default=None, max_length=32)
+    existing_attachments: List[Dict[str, Any]] = Field(default_factory=list)
 
 
 class CopilotChatRequest(BaseModel):
@@ -333,6 +345,20 @@ async def create_shape_from_photo(
     proj["custom_shapes"] = sanitize_custom_shapes(shapes)
     saved = store.save_project(proj)
     return {"ok": True, "shape": shape, "project": saved}
+
+
+@router.post("/validate-connection")
+async def validate_interface_connection(payload: ValidateConnectionRequest) -> Dict[str, Any]:
+    """Validate whether a board interface pin can be connected to a hardware module."""
+    verdict = evaluate_interface_connection(
+        board_id=payload.board_id,
+        accessory_id=payload.accessory_id,
+        target_pin=payload.target_pin,
+        target_role=payload.target_role,
+        existing_attachments=payload.existing_attachments,
+        attachment_id=payload.attachment_id,
+    )
+    return {"ok": True, **verdict}
 
 
 @router.get("/hardware/status")

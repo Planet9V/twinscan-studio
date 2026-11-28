@@ -839,10 +839,22 @@ export function MicrobitLabStudio(): React.JSX.Element {
             <CardContent className="p-0">
               {viewMode === "schematic" ? (
                 <ElectronicSchematicView
+                  boardId={activeBoardId}
                   board={catalog.boards?.[activeBoardId] || catalog.board}
                   accessories={catalog.accessories}
                   attachments={project.attachments}
                   wiring={project.wiring}
+                  selectedAttachmentId={selectedAttachmentId}
+                  onSelectAttachment={(id) => setSelectedAttachmentId(id)}
+                  onCommitConnection={(attId, pin, secPin) => {
+                    const nextAtts = project.attachments.map((a) =>
+                      a.id === attId ? { ...a, pin, secondary_pin: secPin ?? a.secondary_pin } : a
+                    );
+                    setProject({ ...project, attachments: nextAtts });
+                    void updateMicrobitProject(project.id, { attachments: nextAtts }).then((r) =>
+                      setProject(r.project)
+                    );
+                  }}
                 />
               ) : (
                 <div
@@ -887,6 +899,37 @@ export function MicrobitLabStudio(): React.JSX.Element {
                     onMoveAttachment={(id, pos, rot) => void handleMoveAttachment(id, pos, rot)}
                     onVirtualTrigger={handleVirtualTrigger}
                   />
+                  {selectedAttachmentId && (() => {
+                    const selAtt = project.attachments.find((a) => a.id === selectedAttachmentId);
+                    if (!selAtt) return null;
+                    const p = selAtt.position_mm || [0, -34, 4];
+                    const r = selAtt.rotation_deg || [0, 0, 0];
+                    const nudge = (dx: number, dy: number, dz: number) =>
+                      void handleMoveAttachment(
+                        selAtt.id,
+                        [Math.round((p[0] + dx) * 10) / 10, Math.round((p[1] + dy) * 10) / 10, Math.round((p[2] + dz) * 10) / 10],
+                        r
+                      );
+                    return (
+                      <div className="absolute bottom-2 left-2 right-2 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-eigenia-sky/50 bg-slate-950/90 px-2.5 py-1.5 font-mono text-[10px] backdrop-blur">
+                        <div className="flex items-center gap-2">
+                          <Badge variant="sky">SELECTED</Badge>
+                          <span className="font-bold text-white">{selAtt.label}</span>
+                          <span className="text-eigenia-muted">
+                            ({p[0]}, {p[1]}, {p[2]}) mm
+                          </span>
+                        </div>
+                        <div className="flex flex-wrap items-center gap-1">
+                          <button type="button" onClick={() => nudge(-5, 0, 0)} className="rounded border border-white/15 px-1.5 py-0.5 text-white hover:bg-white/10">X-</button>
+                          <button type="button" onClick={() => nudge(5, 0, 0)} className="rounded border border-white/15 px-1.5 py-0.5 text-white hover:bg-white/10">X+</button>
+                          <button type="button" onClick={() => nudge(0, -5, 0)} className="rounded border border-white/15 px-1.5 py-0.5 text-white hover:bg-white/10">Y-</button>
+                          <button type="button" onClick={() => nudge(0, 5, 0)} className="rounded border border-white/15 px-1.5 py-0.5 text-white hover:bg-white/10">Y+</button>
+                          <button type="button" onClick={() => nudge(0, 0, 5)} className="rounded border border-white/15 px-1.5 py-0.5 text-white hover:bg-white/10">Z+</button>
+                          <button type="button" onClick={() => setSelectedAttachmentId(null)} className="rounded border border-eigenia-orange/50 px-1.5 py-0.5 text-eigenia-orange hover:bg-eigenia-orange/20">Done</button>
+                        </div>
+                      </div>
+                    );
+                  })()}
                   {dragOverCanvas && (
                     <div className="pointer-events-none absolute inset-0 flex items-center justify-center bg-cyan-950/40 backdrop-blur-[1px]">
                       <span className="rounded-full border border-cyan-400 bg-slate-950/90 px-4 py-1.5 text-xs font-semibold text-cyan-200 shadow-lg">

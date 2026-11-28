@@ -370,10 +370,13 @@ export const Microbit3DCanvas = React.forwardRef<Microbit3DHandle, Microbit3DCan
     const pinMeshesRef = useRef<Map<string, THREE.Mesh>>(new Map());
     const interactiveMeshesRef = useRef<THREE.Object3D[]>([]);
     const attachmentsGroupRef = useRef<THREE.Group | null>(null);
+    const wiresGroupRef = useRef<THREE.Group | null>(null);
     const attachmentObjByIdRef = useRef<Map<string, THREE.Group>>(new Map());
+    const selectionBoxRef = useRef<THREE.BoxHelper | null>(null);
     const enclosureGroupRef = useRef<THREE.Group | null>(null);
     const servoHornsRef = useRef<THREE.Group[]>([]);
     const neopixelMatsRef = useRef<THREE.MeshStandardMaterial[]>([]);
+    const rebuildWiresRef = useRef<() => void>(() => {});
 
     const onSelectPinRef = useRef(onSelectPin);
     onSelectPinRef.current = onSelectPin;
@@ -680,13 +683,23 @@ export const Microbit3DCanvas = React.forwardRef<Microbit3DHandle, Microbit3DCan
       attachmentsGroupRef.current = attGroup;
       scene.add(attGroup);
 
+      const wiresGroup = new THREE.Group();
+      wiresGroupRef.current = wiresGroup;
+      scene.add(wiresGroup);
+
       const encGroup = new THREE.Group();
       enclosureGroupRef.current = encGroup;
       scene.add(encGroup);
 
       // TransformControls for interactive 3D drag/rotate of placed hardware parts
       const tControls = new TransformControls(camera, renderer.domElement);
-      tControls.setSize(0.75);
+      tControls.setSize(0.85);
+      tControls.addEventListener("objectChange", () => {
+        if (selectionBoxRef.current) {
+          selectionBoxRef.current.update();
+        }
+        rebuildWiresRef.current();
+      });
       tControls.addEventListener("dragging-changed", (ev) => {
         controls.enabled = !ev.value;
         if (!ev.value && tControls.object && tControls.object.userData?.attachmentId) {
@@ -711,7 +724,16 @@ export const Microbit3DCanvas = React.forwardRef<Microbit3DHandle, Microbit3DCan
 
       const raycaster = new THREE.Raycaster();
       const pointer = new THREE.Vector2();
-      const onClick = (e: MouseEvent) => {
+      let downX = 0;
+      let downY = 0;
+      const onPointerDown = (e: PointerEvent) => {
+        downX = e.clientX;
+        downY = e.clientY;
+      };
+      const onPointerUp = (e: PointerEvent) => {
+        // Ignore camera orbit drags (> 6px pointer movement)
+        if (Math.hypot(e.clientX - downX, e.clientY - downY) > 6) return;
+        if (tControls.dragging) return;
         const rect = renderer.domElement.getBoundingClientRect();
         pointer.x = ((e.clientX - rect.left) / rect.width) * 2 - 1;
         pointer.y = -((e.clientY - rect.top) / rect.height) * 2 + 1;
@@ -742,9 +764,12 @@ export const Microbit3DCanvas = React.forwardRef<Microbit3DHandle, Microbit3DCan
           } else if (ud?.pinId) {
             onSelectPinRef.current(String(ud.pinId));
           }
+          return;
         }
+        onSelectAttachmentRef.current?.(null);
       };
-      renderer.domElement.addEventListener("click", onClick);
+      renderer.domElement.addEventListener("pointerdown", onPointerDown);
+      renderer.domElement.addEventListener("pointerup", onPointerUp);
 
       const resizeObs = new ResizeObserver(() => {
         if (!container) return;
@@ -796,7 +821,13 @@ export const Microbit3DCanvas = React.forwardRef<Microbit3DHandle, Microbit3DCan
       return () => {
         cancelAnimationFrame(rafId);
         resizeObs.disconnect();
-        renderer.domElement.removeEventListener("click", onClick);
+        renderer.domElement.removeEventListener("pointerdown", onPointerDown);
+        renderer.domElement.removeEventListener("pointerup", onPointerUp);
+        if (selectionBoxRef.current) {
+          scene.remove(selectionBoxRef.current);
+          selectionBoxRef.current.dispose();
+          selectionBoxRef.current = null;
+        }
         tControls.detach();
         tControls.dispose();
         controls.dispose();
@@ -804,15 +835,28 @@ export const Microbit3DCanvas = React.forwardRef<Microbit3DHandle, Microbit3DCan
       };
     }, [boardId, pins]);
 
-    // Sync TransformControls gizmo to selected attachment
+    // Sync TransformControls gizmo + glowing BoxHelper to selected attachment
     useEffect(() => {
       const tc = transformRef.current;
+      const attGroup = attachmentsGroupRef.current;
       if (!tc) return;
       tc.setMode(transformMode);
+
+      if (selectionBoxRef.current && selectionBoxRef.current.parent) {
+        selectionBoxRef.current.parent.remove(selectionBoxRef.current);
+        selectionBoxRef.current.dispose();
+        selectionBoxRef.current = null;
+      }
+
       if (selectedAttachmentId) {
         const target = attachmentObjByIdRef.current.get(selectedAttachmentId);
         if (target) {
           tc.attach(target);
+          const box = new THREE.BoxHelper(target, 0x22d3ee);
+          if (attGroup?.parent) {
+            attGroup.parent.add(box);
+          }
+          selectionBoxRef.current = box;
           return;
         }
       }
@@ -1012,8 +1056,20 @@ export const Microbit3DCanvas = React.forwardRef<Microbit3DHandle, Microbit3DCan
         if (built.servoHorn) servoHornsRef.current.push(built.servoHorn);
         if (built.neopixelMats) neopixelMatsRef.current.push(...built.neopixelMats);
         if (built.clickableTrigger) interactiveMeshesRef.current.push(built.clickableTrigger);
+      });
 
-        if (showWires) {
+      const rebuildWires = () => {
+        const wg = wiresGroupRef.current;
+        if (!wg) return;
+        wg.clear();
+        if (!showWires) return;
+        attachments.forEach((att) => {
+          const spec = accById.get(att.accessory_id);
+          const obj = attachmentObjByIdRef.current.get(att.id);
+          if (!spec || !obj) return;
+          const xPos = obj.position.x;
+          const yPos = obj.position.y;
+          const zPos = obj.position.z;
           spec.wires.forEach((wire, wIdx) => {
             const targetPinId =
               wire.to_role === "signal"
@@ -1028,13 +1084,15 @@ export const Microbit3DCanvas = React.forwardRef<Microbit3DHandle, Microbit3DCan
             const mid2 = new THREE.Vector3(end.x, (start.y + end.y) * 0.5, zPos + 0.45);
             const curve = new THREE.CatmullRomCurve3([start, mid1, mid2, end]);
             const tube = new THREE.Mesh(
-              new THREE.TubeGeometry(curve, 24, 0.042, 8, false),
+              new THREE.TubeGeometry(curve, 20, 0.042, 8, false),
               new THREE.MeshStandardMaterial({ color: wire.color, roughness: 0.4 })
             );
-            group.add(tube);
+            wg.add(tube);
           });
-        }
-      });
+        });
+      };
+      rebuildWiresRef.current = rebuildWires;
+      rebuildWires();
     }, [attachments, accessories, pins, showWires]); // eslint-disable-line react-hooks/exhaustive-deps
 
     return <div ref={mountRef} className="h-full w-full" />;

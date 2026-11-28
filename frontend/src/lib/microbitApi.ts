@@ -143,6 +143,16 @@ export interface StlExportStats {
   units: string;
 }
 
+export interface ConnectionValidationResult {
+  ok?: boolean;
+  decision: "permit" | "warn" | "deny";
+  allowed: boolean;
+  title: string;
+  reasons: string[];
+  suggested_pins: string[];
+  auto_secondary_pin?: string | null;
+}
+
 export interface MicrobitWiringStep {
   step: string;
   accessory: string;
@@ -336,6 +346,21 @@ export async function createPhoto3DShape(
   }
 ): Promise<{ ok: boolean; shape: Custom3DShape; project: MicrobitProject }> {
   return mbReq(`/api/microbit/projects/${encodeURIComponent(projectId)}/shapes/from-photo`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload),
+  });
+}
+
+export async function validateInterfaceConnection(payload: {
+  board_id: BoardId;
+  accessory_id: string;
+  target_pin: string;
+  target_role?: string;
+  attachment_id?: string | null;
+  existing_attachments: MicrobitAttachment[];
+}): Promise<ConnectionValidationResult> {
+  return mbReq<ConnectionValidationResult>("/api/microbit/validate-connection", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(payload),

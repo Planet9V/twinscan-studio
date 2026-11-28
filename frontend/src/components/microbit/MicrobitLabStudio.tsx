@@ -916,7 +916,11 @@ export function MicrobitLabStudio(): React.JSX.Element {
                     const nudge = (dx: number, dy: number, dz: number) =>
                       void handleMoveAttachment(
                         selAtt.id,
-                        [Math.round((p[0] + dx) * 10) / 10, Math.round((p[1] + dy) * 10) / 10, Math.round((p[2] + dz) * 10) / 10],
+                        [
+                          Math.round((p[0] + dx) * 10) / 10,
+                          Math.round((p[1] + dy) * 10) / 10,
+                          Math.max(0, Math.round((p[2] + dz) * 10) / 10),
+                        ],
                         r
                       );
                     return (
@@ -933,7 +937,16 @@ export function MicrobitLabStudio(): React.JSX.Element {
                           <button type="button" onClick={() => nudge(5, 0, 0)} className="rounded border border-white/15 px-1.5 py-0.5 text-white hover:bg-white/10">X+</button>
                           <button type="button" onClick={() => nudge(0, -5, 0)} className="rounded border border-white/15 px-1.5 py-0.5 text-white hover:bg-white/10">Y-</button>
                           <button type="button" onClick={() => nudge(0, 5, 0)} className="rounded border border-white/15 px-1.5 py-0.5 text-white hover:bg-white/10">Y+</button>
+                          <button type="button" onClick={() => nudge(0, 0, -5)} className="rounded border border-white/15 px-1.5 py-0.5 text-white hover:bg-white/10">Z-</button>
                           <button type="button" onClick={() => nudge(0, 0, 5)} className="rounded border border-white/15 px-1.5 py-0.5 text-white hover:bg-white/10">Z+</button>
+                          <button
+                            type="button"
+                            onClick={() => void handleMoveAttachment(selAtt.id, [p[0], p[1], 0], r)}
+                            title="Drop to workbench floor (Z=0)"
+                            className="rounded border border-white/15 px-1.5 py-0.5 text-eigenia-muted hover:bg-white/10 hover:text-white"
+                          >
+                            Z=0
+                          </button>
                           <button
                             type="button"
                             onClick={() =>

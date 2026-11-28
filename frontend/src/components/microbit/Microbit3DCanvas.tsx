@@ -169,6 +169,15 @@ export const Microbit3DCanvas = React.forwardRef<Microbit3DHandle, Microbit3DCan
     ref
   ) {
     const mountRef = useRef<HTMLDivElement | null>(null);
+    const sceneRef = useRef<THREE.Scene | null>(null);
+    const envTexRef = useRef<THREE.Texture | null>(null);
+    const lightsRef = useRef<{
+      key: THREE.DirectionalLight;
+      fill: THREE.DirectionalLight;
+      rim: THREE.DirectionalLight;
+      wireAmbient: THREE.AmbientLight;
+    } | null>(null);
+    const bloomPassRef = useRef<UnrealBloomPass | null>(null);
     const cameraRef = useRef<THREE.PerspectiveCamera | null>(null);
     const controlsRef = useRef<OrbitControls | null>(null);
     const outlinePassRef = useRef<OutlinePass | null>(null);
@@ -180,6 +189,7 @@ export const Microbit3DCanvas = React.forwardRef<Microbit3DHandle, Microbit3DCan
     const wiresGroupRef = useRef<THREE.Group | null>(null);
     const guidesGroupRef = useRef<THREE.Group | null>(null);
     const enclosureGroupRef = useRef<THREE.Group | null>(null);
+    const cadEdgesGroupRef = useRef<THREE.Group | null>(null);
     const attachmentObjByIdRef = useRef<Map<string, THREE.Group>>(new Map());
     const servoHornsRef = useRef<THREE.Group[]>([]);
     const neopixelMatsRef = useRef<THREE.MeshStandardMaterial[]>([]);
@@ -269,7 +279,8 @@ export const Microbit3DCanvas = React.forwardRef<Microbit3DHandle, Microbit3DCan
 
       const scene = new THREE.Scene();
       scene.background = new THREE.Color("#070b14");
-      scene.fog = new THREE.FogExp2("#070b14", 0.016);
+      scene.fog = new THREE.FogExp2("#070b14", 0.012);
+      sceneRef.current = scene;
 
       const camera = new THREE.PerspectiveCamera(40, width / height, 0.1, 140);
       camera.position.set(6.8, 7.6, 8.6);
@@ -279,20 +290,22 @@ export const Microbit3DCanvas = React.forwardRef<Microbit3DHandle, Microbit3DCan
       renderer.setSize(width, height);
       renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
       renderer.toneMapping = THREE.ACESFilmicToneMapping;
-      renderer.toneMappingExposure = 1.15;
+      renderer.toneMappingExposure = 0.92;
       renderer.outputColorSpace = THREE.SRGBColorSpace;
       renderer.shadowMap.enabled = true;
       renderer.shadowMap.type = THREE.PCFSoftShadowMap;
       container.innerHTML = "";
       container.appendChild(renderer.domElement);
 
-      // Studio Softbox IBL Reflections
+      // Studio Softbox IBL Reflections (subtle, disabled completely in wireframe mode)
       const pmrem = new THREE.PMREMGenerator(renderer);
       const envTex = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
+      envTexRef.current = envTex;
       scene.environment = envTex;
+      scene.environmentIntensity = 0.45;
 
-      // 3-Point Engineering Studio Lighting
-      const keyLight = new THREE.DirectionalLight(0xfff7ed, 2.2);
+      // Balanced Glare-Free 3-Point Engineering Studio Lighting
+      const keyLight = new THREE.DirectionalLight(0xfff7ed, 1.15);
       keyLight.position.set(9, 16, 10);
       keyLight.castShadow = true;
       keyLight.shadow.mapSize.set(2048, 2048);
@@ -306,23 +319,27 @@ export const Microbit3DCanvas = React.forwardRef<Microbit3DHandle, Microbit3DCan
       keyLight.shadow.bias = -0.0004;
       scene.add(keyLight);
 
-      const fillLight = new THREE.DirectionalLight(0x38bdf8, 0.85);
+      const fillLight = new THREE.DirectionalLight(0x38bdf8, 0.45);
       fillLight.position.set(-10, 8, -6);
       scene.add(fillLight);
 
-      const rimLight = new THREE.DirectionalLight(0xe05a10, 0.55);
+      const rimLight = new THREE.DirectionalLight(0xe05a10, 0.3);
       rimLight.position.set(2, 6, -12);
       scene.add(rimLight);
 
-      // Matte ESD Engineering Workbench Mat (Y = 0 plane)
+      const wireAmbient = new THREE.AmbientLight(0xffffff, 0.25);
+      scene.add(wireAmbient);
+      lightsRef.current = { key: keyLight, fill: fillLight, rim: rimLight, wireAmbient };
+
+      // 100% Matte Glare-Free ESD Engineering Workbench Mat (Y = 0 plane)
       const matTex = createWorkbenchGridTexture();
       const workbench = new THREE.Mesh(
         new THREE.PlaneGeometry(48, 48),
-        new THREE.MeshPhysicalMaterial({
+        new THREE.MeshStandardMaterial({
           map: matTex,
-          roughness: 0.72,
-          metalness: 0.06,
-          clearcoat: 0.08,
+          roughness: 1.0,
+          metalness: 0.0,
+          envMapIntensity: 0.05,
         })
       );
       workbench.rotation.x = -Math.PI / 2;
@@ -354,8 +371,9 @@ export const Microbit3DCanvas = React.forwardRef<Microbit3DHandle, Microbit3DCan
       composer.addPass(outlinePass);
       outlinePassRef.current = outlinePass;
 
-      const bloomPass = new UnrealBloomPass(new THREE.Vector2(width, height), 0.26, 0.35, 0.88);
+      const bloomPass = new UnrealBloomPass(new THREE.Vector2(width, height), 0.12, 0.25, 0.96);
       composer.addPass(bloomPass);
+      bloomPassRef.current = bloomPass;
 
       const outputPass = new OutputPass();
       composer.addPass(outputPass);
@@ -407,6 +425,10 @@ export const Microbit3DCanvas = React.forwardRef<Microbit3DHandle, Microbit3DCan
       const encGroup = new THREE.Group();
       enclosureGroupRef.current = encGroup;
       scene.add(encGroup);
+
+      const cadEdgesGroup = new THREE.Group();
+      cadEdgesGroupRef.current = cadEdgesGroup;
+      scene.add(cadEdgesGroup);
 
       // --- DIRECT CAD WORKBENCH PLANE DRAG + MAGNETIC SNAP + SMART ALIGNMENT GUIDES ---
       const raycaster = new THREE.Raycaster();
@@ -796,8 +818,8 @@ export const Microbit3DCanvas = React.forwardRef<Microbit3DHandle, Microbit3DCan
           metalness: 0.05,
           clearcoat: 0.65,
           transparent: true,
-          opacity: isTrans ? 0.24 : isWire ? 0.95 : 0.62,
-          wireframe: isWire,
+          opacity: isTrans ? 0.24 : 0.62,
+          wireframe: false,
         });
 
         // Base plate resting on ESD mat (y = 0)
@@ -891,26 +913,78 @@ export const Microbit3DCanvas = React.forwardRef<Microbit3DHandle, Microbit3DCan
       enableShadows(encGroup);
     }, [enclosureConfig, customShapes, renderMode, showEnclosure]);
 
-    // Apply Solid / Translucent / Wireframe mode cleanly to board & accessories
+    // Apply Solid / Translucent / Clean CAD Wireframe (EdgesGeometry, ZERO glare/bloom/triangles!)
     useEffect(() => {
-      const apply = (root: THREE.Object3D | null) => {
+      const scene = sceneRef.current;
+      const lights = lightsRef.current;
+      const bloom = bloomPassRef.current;
+      const cadEdges = cadEdgesGroupRef.current;
+      const isWire = renderMode === "wireframe";
+
+      if (scene && lights) {
+        if (isWire) {
+          scene.environment = null;
+          lights.key.intensity = 0;
+          lights.fill.intensity = 0;
+          lights.rim.intensity = 0;
+          lights.wireAmbient.intensity = 0.65;
+        } else {
+          scene.environment = envTexRef.current;
+          scene.environmentIntensity = 0.45;
+          lights.key.intensity = 1.15;
+          lights.fill.intensity = 0.45;
+          lights.rim.intensity = 0.3;
+          lights.wireAmbient.intensity = 0.25;
+        }
+      }
+      if (bloom) {
+        bloom.enabled = !isWire;
+      }
+
+      if (cadEdges) {
+        cadEdges.clear();
+      }
+
+      const apply = (root: THREE.Object3D | null, edgeColor: number, opacity: number) => {
         if (!root) return;
+        root.updateMatrixWorld(true);
         root.traverse((obj) => {
-          if (obj instanceof THREE.Mesh && obj.material instanceof THREE.Material && "wireframe" in obj.material) {
+          if (obj instanceof THREE.Mesh && obj.material instanceof THREE.Material) {
             const m = obj.material as THREE.MeshStandardMaterial;
-            m.wireframe = renderMode === "wireframe";
-            if (renderMode === "translucent") {
-              m.transparent = true;
-              m.opacity = 0.52;
-            } else if (!m.transparent || m.opacity < 0.99) {
-              m.opacity = 1.0;
+            if ("wireframe" in m) m.wireframe = false;
+            if (isWire) {
+              // Hide dense triangulated mesh faces; draw only crisp CAD feature edges (> 28 deg)
+              obj.visible = false;
+              if (cadEdges) {
+                const edgesGeo = new THREE.EdgesGeometry(obj.geometry, 28);
+                const line = new THREE.LineSegments(
+                  edgesGeo,
+                  new THREE.LineBasicMaterial({
+                    color: edgeColor,
+                    transparent: true,
+                    opacity,
+                  })
+                );
+                line.applyMatrix4(obj.matrixWorld);
+                cadEdges.add(line);
+              }
+            } else {
+              obj.visible = true;
+              if (renderMode === "translucent") {
+                m.transparent = true;
+                m.opacity = 0.52;
+              } else if (!m.transparent || m.opacity < 0.99) {
+                m.opacity = 1.0;
+              }
             }
           }
         });
       };
-      apply(boardGroupRef.current);
-      apply(attachmentsGroupRef.current);
-    }, [renderMode, attachments]);
+
+      apply(boardGroupRef.current, 0x94a3b8, 0.82);
+      apply(attachmentsGroupRef.current, 0xe2e8f0, 0.88);
+      apply(enclosureGroupRef.current, 0x38bdf8, 0.65);
+    }, [renderMode, attachments, enclosureConfig, customShapes, showEnclosure]);
 
     return (
       <div className="relative h-full w-full" style={{ cursor: cursorStyle }}>

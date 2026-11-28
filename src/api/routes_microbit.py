@@ -107,9 +107,10 @@ class ValidateConnectionRequest(BaseModel):
 
 
 class CopilotChatRequest(BaseModel):
-    """Natural-language instruction for the micro:bit AI Hardware & Code Co-Pilot."""
+    """Natural-language or CLI instruction for the AI Hardware & CAD Co-Pilot."""
 
     message: str = Field(..., min_length=1, max_length=1500)
+    canvas_context: Optional[Dict[str, Any]] = Field(default=None)
 
 
 class DeployCodeRequest(BaseModel):
@@ -223,6 +224,7 @@ async def chat_with_microbit_copilot(
         user_message=payload.message,
         openrouter_api_key=or_key,
         openrouter_model=or_model,
+        canvas_context=payload.canvas_context,
     )
     proj["attachments"] = res["attachments"]
     proj["sim_rules"] = res["sim_rules"]
@@ -241,6 +243,7 @@ async def chat_with_microbit_copilot(
         "ok": True,
         "assistant_reply": res["assistant_reply"],
         "provider": res.get("provider"),
+        "client_action": res.get("client_action"),
         "project": saved,
     }
 

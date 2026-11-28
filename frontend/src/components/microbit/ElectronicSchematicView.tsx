@@ -1,20 +1,32 @@
 "use client";
 
-import React, { useCallback, useMemo, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   Background,
+  BackgroundVariant,
   Controls,
   Handle,
   MarkerType,
+  MiniMap,
   Position,
   ReactFlow,
+  useNodesState,
   type Connection,
   type Edge,
   type Node,
   type NodeProps,
 } from "@xyflow/react";
 import "@xyflow/react/dist/style.css";
-import { AlertTriangle, Cable, CheckCircle2, ShieldAlert, ShieldCheck, XCircle } from "lucide-react";
+import {
+  AlertTriangle,
+  Cable,
+  CheckCircle2,
+  Layers,
+  LayoutGrid,
+  ShieldAlert,
+  ShieldCheck,
+  XCircle,
+} from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { HardwarePartSvgIcon } from "@/components/microbit/ComponentToolbar";
@@ -38,60 +50,83 @@ interface ControllerNodeData extends Record<string, unknown> {
   onSelectPin: (pinId: string) => void;
 }
 
+/** Professional EDA / KiCad-style MCU Schematic Block with flush right-edge pin stubs. */
 function ControllerBoardNode({ data }: NodeProps<Node<ControllerNodeData>>): React.JSX.Element {
   const { board, usedPins, selectedPinId, isSelected, onSelectPin } = data;
   const dims = board.dimensions_mm || [51.6, 42.0, 11.7];
+
   return (
     <div
       className={cn(
-        "min-w-[290px] rounded-xl border-2 bg-eigenia-shell p-3 shadow-xl transition",
+        "w-[250px] rounded-lg border-2 bg-[#0b1220] shadow-2xl transition",
         isSelected
-          ? "border-eigenia-sky shadow-[0_0_24px_rgba(56,189,248,0.35)]"
-          : "border-eigenia-orange"
+          ? "border-eigenia-sky shadow-[0_0_24px_rgba(56,189,248,0.4)]"
+          : "border-eigenia-orange/85"
       )}
     >
-      <div className="flex items-center justify-between gap-2 border-b border-white/10 pb-2">
-        <div>
-          <div className="font-mono text-xs font-bold text-white">{board.name}</div>
-          <div className="font-mono text-[10px] text-eigenia-muted">
-            {dims[0]}×{dims[1]}×{dims[2]} mm · {board.logic_v}V Logic
+      {/* Drag Header Bar */}
+      <div className="flex cursor-grab items-center justify-between gap-2 rounded-t-md border-b border-white/10 bg-[#111b2e] px-3 py-2 active:cursor-grabbing">
+        <div className="min-w-0">
+          <div className="truncate font-mono text-[11px] font-bold text-white">{board.name}</div>
+          <div className="font-mono text-[9px] text-eigenia-muted">
+            U1 · {dims[0]}×{dims[1]}×{dims[2]} mm · {board.logic_v}V
           </div>
         </div>
         <Badge variant="default">MCU</Badge>
       </div>
-      <div className="mt-1.5 font-mono text-[9px] text-eigenia-muted">
-        Click a pin to inspect, or drag a wire from any orange dot to a module port below:
-      </div>
-      <div className="mt-2 grid grid-cols-2 gap-1.5">
+
+      {/* Single-Column Pin Stubs with flush Right-Edge Handles (zero wire crossing!) */}
+      <div className="divide-y divide-white/5 py-1">
         {board.pins.map((p) => {
           const isUsed = usedPins.includes(p.id);
           const isPinSel = selectedPinId === p.id;
+          const isPower = p.pad_type === "power" || p.id === "3V" || p.id === "3V3" || p.id === "5V";
+          const isGnd = p.pad_type === "ground" || p.id === "GND";
+          const isI2c = p.pad_type === "i2c" || p.capabilities.some((c) => c.toLowerCase().includes("i2c"));
+          const dotColor = isPower
+            ? "!bg-red-500"
+            : isGnd
+              ? "!bg-slate-400"
+              : isI2c
+                ? "!bg-cyan-400"
+                : "!bg-eigenia-orange";
+
           return (
-            <button
+            <div
               key={p.id}
-              type="button"
               onClick={(e) => {
                 e.stopPropagation();
                 onSelectPin(p.id);
               }}
               className={cn(
-                "relative flex items-center justify-between rounded border px-2 py-1 text-left font-mono text-[10px] transition",
-                isPinSel
-                  ? "border-eigenia-sky bg-eigenia-sky/20 text-white"
-                  : "border-white/10 bg-eigenia-obsidian hover:border-white/30"
+                "relative flex cursor-pointer items-center justify-between px-3 py-1.5 font-mono text-[10px] transition",
+                isPinSel ? "bg-eigenia-sky/20 text-white" : "hover:bg-white/5"
               )}
             >
-              <span className={isUsed ? "font-bold text-eigenia-orange" : "text-eigenia-muted"}>
-                {p.id}
-              </span>
-              <span className="text-[9px] text-eigenia-sky">{p.voltage}</span>
+              <div className="flex items-center gap-1.5">
+                <span
+                  className={cn(
+                    "inline-block h-1.5 w-1.5 rounded-full",
+                    isUsed ? "bg-emerald-400" : "bg-slate-600"
+                  )}
+                />
+                <span className={cn("font-bold", isUsed ? "text-white" : "text-slate-300")}>
+                  {p.id}
+                </span>
+                <span className="truncate text-[9px] text-eigenia-muted">
+                  {p.capabilities[0]?.split(" ")[0] || p.pad_type}
+                </span>
+              </div>
+              <span className="pr-2 text-[9px] text-eigenia-sky">{p.voltage}</span>
+
               <Handle
                 type="source"
-                position={Position.Bottom}
+                position={Position.Right}
                 id={`pin-${p.id}`}
-                className="!h-2.5 !w-2.5 !border-white !bg-eigenia-orange"
+                style={{ right: -6 }}
+                className={cn("!h-3 !w-3 !border-2 !border-[#0b1220]", dotColor)}
               />
-            </button>
+            </div>
           );
         })}
       </div>
@@ -103,60 +138,82 @@ interface PartNodeData extends Record<string, unknown> {
   attachment: MicrobitAttachment;
   spec?: MicrobitAccessorySpec;
   isSelected: boolean;
+  refDesignator: string;
 }
 
+/** Professional EDA Peripheral Module Block with individual flush Left-Edge port terminals. */
 function AccessorySchematicNode({ data }: NodeProps<Node<PartNodeData>>): React.JSX.Element {
-  const { attachment, spec, isSelected } = data;
+  const { attachment, spec, isSelected, refDesignator } = data;
   const dims = spec?.dimensions_mm || [30, 20, 10];
+  const wires = spec?.wires || [{ from: "SIG", to_role: "signal", color: "#38bdf8" }];
+
   return (
     <div
       className={cn(
-        "min-w-[225px] rounded-xl border-2 bg-eigenia-shell p-2.5 shadow-lg transition",
+        "w-[255px] rounded-lg border-2 bg-[#0b1220] shadow-xl transition",
         isSelected
-          ? "border-eigenia-orange shadow-[0_0_22px_rgba(224,90,16,0.4)]"
-          : "border-eigenia-sky/50 hover:border-eigenia-sky"
+          ? "border-eigenia-orange shadow-[0_0_24px_rgba(224,90,16,0.45)]"
+          : "border-eigenia-sky/55 hover:border-eigenia-sky"
       )}
     >
-      <Handle
-        type="target"
-        position={Position.Top}
-        id="signal"
-        className="!h-3 !w-3 !border-white !bg-eigenia-sky"
-      />
-      <div className="flex items-center gap-2">
+      {/* Drag Header */}
+      <div className="flex cursor-grab items-center gap-2 rounded-t-md border-b border-white/10 bg-[#111b2e] px-2.5 py-2 active:cursor-grabbing">
         <HardwarePartSvgIcon
           kind={spec?.svg_icon_kind}
           color={spec?.color_hex}
-          className="h-9 w-12 shrink-0"
+          className="h-8 w-11 shrink-0"
         />
-        <div className="min-w-0">
-          <div className="truncate font-mono text-[11px] font-bold text-white">
-            {attachment.label}
+        <div className="min-w-0 flex-1">
+          <div className="flex items-center justify-between gap-1">
+            <span className="truncate font-mono text-[11px] font-bold text-white">
+              {attachment.label}
+            </span>
+            <span className="rounded bg-white/10 px-1 font-mono text-[9px] text-eigenia-sky">
+              {refDesignator}
+            </span>
           </div>
-          <div className="font-mono text-[9px] text-eigenia-muted">
-            {dims[0]}×{dims[1]}×{dims[2]} mm {spec?.i2c_address ? `· I2C ${spec.i2c_address}` : ""}
+          <div className="truncate font-mono text-[9px] text-eigenia-muted">
+            {dims[0]}×{dims[1]}×{dims[2]} mm {spec?.i2c_address ? `· ${spec.i2c_address}` : ""}
           </div>
         </div>
       </div>
-      <div className="mt-2 space-y-1 border-t border-white/10 pt-1.5 font-mono text-[9px]">
-        {(spec?.wires || []).map((w, idx) => (
-          <div key={idx} className="flex items-center justify-between gap-2">
-            <span className="flex items-center gap-1 text-white">
-              <span
-                className="inline-block h-2 w-2 rounded-full"
-                style={{ backgroundColor: w.color }}
+
+      {/* Individual Left-Edge Port Terminals */}
+      <div className="divide-y divide-white/5 py-1">
+        {wires.map((w, idx) => {
+          const handleId =
+            w.to_role === "signal"
+              ? "signal"
+              : w.to_role === "secondary"
+                ? "secondary"
+                : w.to_role === "GND"
+                  ? "gnd"
+                  : "power";
+          const connectedPin =
+            w.to_role === "signal"
+              ? attachment.pin
+              : w.to_role === "secondary"
+                ? attachment.secondary_pin || spec?.secondary_pin || "P20"
+                : w.to_role;
+          return (
+            <div
+              key={`${handleId}_${idx}`}
+              className="relative flex items-center justify-between px-3 py-1.5 font-mono text-[10px]"
+            >
+              <Handle
+                type="target"
+                position={Position.Left}
+                id={handleId}
+                style={{ left: -6, backgroundColor: w.color }}
+                className="!h-3 !w-3 !border-2 !border-[#0b1220]"
               />
-              {w.from}
-            </span>
-            <span className="text-eigenia-sky">
-              {w.to_role === "signal"
-                ? attachment.pin
-                : w.to_role === "secondary"
-                ? attachment.secondary_pin || "P20"
-                : w.to_role}
-            </span>
-          </div>
-        ))}
+              <span className="pl-1.5 text-slate-200">{w.from}</span>
+              <span className="rounded bg-slate-900 px-1.5 py-0.5 text-[9px] font-semibold text-eigenia-sky">
+                {connectedPin}
+              </span>
+            </div>
+          );
+        })}
       </div>
     </div>
   );
@@ -199,6 +256,15 @@ export function ElectronicSchematicView({
   } | null>(null);
   const [checking, setChecking] = useState(false);
 
+  // Professional EDA Layer Visibility Controls
+  const [showSignalLayer, setShowSignalLayer] = useState(true);
+  const [showPowerLayer, setShowPowerLayer] = useState(false);
+  const [showLabelsLayer, setShowLabelsLayer] = useState(true);
+
+  // Persisted user-dragged node positions so nodes stay where you move them!
+  const posRef = useRef<Map<string, { x: number; y: number }>>(new Map());
+  const [nodes, setNodes, onNodesChange] = useNodesState<Node>([]);
+
   const selectedAttachment = useMemo(
     () => attachments.find((a) => a.id === selectedAttachmentId) || attachments[0] || null,
     [attachments, selectedAttachmentId]
@@ -212,21 +278,104 @@ export function ElectronicSchematicView({
     [board.pins, selectedPinId]
   );
 
+  const handleSelectPin = useCallback((pinId: string) => {
+    setSelectedPinId(pinId);
+    setSelectedKind("pin");
+    setCandidatePin(pinId);
+  }, []);
+
+  const buildLayeredNodes = useCallback(
+    (forceTidy = false): Node[] => {
+      if (forceTidy) {
+        posRef.current.clear();
+      }
+      const rootPos = posRef.current.get("board-root") || { x: 32, y: 40 };
+      posRef.current.set("board-root", rootPos);
+
+      const list: Node[] = [
+        {
+          id: "board-root",
+          type: "controller",
+          position: rootPos,
+          draggable: true,
+          data: {
+            board,
+            usedPins: wiring.used_pins || [],
+            selectedPinId: selectedKind === "pin" ? selectedPinId : null,
+            isSelected: selectedKind === "board",
+            onSelectPin: handleSelectPin,
+          },
+        },
+      ];
+
+      attachments.forEach((att, idx) => {
+        const spec = accessories.find((a) => a.id === att.accessory_id);
+        const col = Math.floor(idx / 3);
+        const row = idx % 3;
+        const defaultPos = { x: 420 + col * 320, y: 32 + row * 192 };
+        const pos = posRef.current.get(att.id) || defaultPos;
+        posRef.current.set(att.id, pos);
+
+        list.push({
+          id: att.id,
+          type: "part",
+          position: pos,
+          draggable: true,
+          data: {
+            attachment: att,
+            spec,
+            isSelected: selectedKind === "part" && selectedAttachment?.id === att.id,
+            refDesignator: `M${idx + 1}`,
+          },
+        });
+      });
+      return list;
+    },
+    [
+      accessories,
+      attachments,
+      board,
+      handleSelectPin,
+      selectedAttachment?.id,
+      selectedKind,
+      selectedPinId,
+      wiring.used_pins,
+    ]
+  );
+
+  useEffect(() => {
+    setNodes(buildLayeredNodes(false));
+  }, [buildLayeredNodes, setNodes]);
+
+  const handleNodesChangeWrapped = useCallback(
+    (changes: Parameters<typeof onNodesChange>[0]) => {
+      for (const ch of changes) {
+        if (ch.type === "position" && ch.position) {
+          posRef.current.set(ch.id, ch.position);
+        }
+      }
+      onNodesChange(changes);
+    },
+    [onNodesChange]
+  );
+
   const runConnectionAttempt = useCallback(
-    async (att: MicrobitAttachment, targetPin: string) => {
+    async (att: MicrobitAttachment, targetPin: string, targetRole = "signal") => {
       setChecking(true);
       try {
         const result = await validateInterfaceConnection({
           board_id: boardId,
           accessory_id: att.accessory_id,
           target_pin: targetPin,
-          target_role: "signal",
+          target_role: targetRole,
           attachment_id: att.id,
           existing_attachments: attachments,
         });
         setVerdict({ attId: att.id, attLabel: att.label, pin: targetPin, result });
-        if (result.allowed) {
+        if (result.allowed && targetRole === "signal") {
           onCommitConnection(att.id, targetPin, result.auto_secondary_pin ?? att.secondary_pin);
+        } else if (result.allowed && targetRole === "secondary") {
+          onCommitConnection(att.id, att.pin, targetPin);
         }
       } catch (err) {
         setVerdict({
@@ -254,122 +403,160 @@ export function ElectronicSchematicView({
       const pinId = conn.sourceHandle.replace(/^pin-/, "");
       const att = attachments.find((a) => a.id === conn.target);
       if (!att) return;
+      const role = conn.targetHandle === "secondary" ? "secondary" : "signal";
       onSelectAttachment(att.id);
       setSelectedKind("part");
       setCandidatePin(pinId);
-      void runConnectionAttempt(att, pinId);
+      void runConnectionAttempt(att, pinId, role);
     },
     [attachments, onSelectAttachment, runConnectionAttempt]
   );
 
-  const handleSelectPin = useCallback((pinId: string) => {
-    setSelectedPinId(pinId);
-    setSelectedKind("pin");
-    setCandidatePin(pinId);
-  }, []);
+  const edges: Edge[] = useMemo(() => {
+    const out: Edge[] = [];
+    const powerPinId = board.pins.find((p) => p.id === "3V" || p.id === "3V3")?.id;
+    const gndPinId = board.pins.find((p) => p.id === "GND")?.id;
 
-  const { nodes, edges } = useMemo(() => {
-    const builtNodes: Node[] = [
-      {
-        id: "board-root",
-        type: "controller",
-        position: { x: 220, y: 15 },
-        data: {
-          board,
-          usedPins: wiring.used_pins || [],
-          selectedPinId: selectedKind === "pin" ? selectedPinId : null,
-          isSelected: selectedKind === "board",
-          onSelectPin: handleSelectPin,
-        },
-      },
-    ];
-    const builtEdges: Edge[] = [];
-
-    attachments.forEach((att, idx) => {
+    attachments.forEach((att) => {
       const spec = accessories.find((a) => a.id === att.accessory_id);
-      const col = idx % 3;
-      const row = Math.floor(idx / 3);
       const isAttSelected = selectedKind === "part" && selectedAttachment?.id === att.id;
       const isPinHighlighted =
         selectedKind === "pin" && (att.pin === selectedPinId || att.secondary_pin === selectedPinId);
       const highlight = isAttSelected || isPinHighlighted || selectedKind === "board";
 
-      builtNodes.push({
-        id: att.id,
-        type: "part",
-        position: { x: 20 + col * 255, y: 345 + row * 195 },
-        data: { attachment: att, spec, isSelected: isAttSelected },
-      });
-
-      const primaryColor = spec?.wires?.[0]?.color || "#38bdf8";
-      builtEdges.push({
-        id: `edge-${att.id}-sig`,
-        source: "board-root",
-        sourceHandle: `pin-${att.pin}`,
-        target: att.id,
-        targetHandle: "signal",
-        label: `${att.pin} (${spec?.protocol || "SIG"})`,
-        animated: highlight,
-        style: {
-          stroke: primaryColor,
-          strokeWidth: highlight ? 3 : 1.5,
-          opacity: highlight ? 1 : 0.35,
-        },
-        labelStyle: { fill: "#e2e8f0", fontSize: 10, fontFamily: "monospace" },
-        labelBgStyle: { fill: "#0f172a", fillOpacity: 0.92 },
-        markerEnd: { type: MarkerType.ArrowClosed, color: primaryColor },
-      });
-
-      if (att.secondary_pin) {
-        builtEdges.push({
-          id: `edge-${att.id}-sec`,
+      if (showSignalLayer) {
+        const primaryColor = spec?.wires?.[0]?.color || "#38bdf8";
+        out.push({
+          id: `edge-${att.id}-sig`,
+          type: "smoothstep",
           source: "board-root",
-          sourceHandle: `pin-${att.secondary_pin}`,
+          sourceHandle: `pin-${att.pin}`,
           target: att.id,
           targetHandle: "signal",
-          label: `${att.secondary_pin}`,
+          label: showLabelsLayer ? `${att.pin} · ${spec?.protocol || "SIG"}` : undefined,
+          animated: highlight,
           style: {
-            stroke: "#facc15",
-            strokeWidth: highlight ? 2.2 : 1.2,
-            strokeDasharray: "4 3",
-            opacity: highlight ? 1 : 0.35,
+            stroke: primaryColor,
+            strokeWidth: highlight ? 2.6 : 1.5,
+            opacity: highlight ? 1 : 0.3,
           },
-          labelStyle: { fill: "#facc15", fontSize: 9, fontFamily: "monospace" },
-          labelBgStyle: { fill: "#0f172a", fillOpacity: 0.9 },
+          labelStyle: { fill: "#f8fafc", fontSize: 9, fontFamily: "monospace", fontWeight: 600 },
+          labelBgStyle: { fill: "#0b1220", fillOpacity: 0.92 },
+          labelBgPadding: [4, 2],
+          markerEnd: { type: MarkerType.ArrowClosed, color: primaryColor },
         });
+
+        if (att.secondary_pin) {
+          out.push({
+            id: `edge-${att.id}-sec`,
+            type: "smoothstep",
+            source: "board-root",
+            sourceHandle: `pin-${att.secondary_pin}`,
+            target: att.id,
+            targetHandle: "secondary",
+            label: showLabelsLayer ? `${att.secondary_pin}` : undefined,
+            style: {
+              stroke: "#facc15",
+              strokeWidth: highlight ? 2 : 1.2,
+              strokeDasharray: "5 3",
+              opacity: highlight ? 0.95 : 0.25,
+            },
+            labelStyle: { fill: "#facc15", fontSize: 9, fontFamily: "monospace" },
+            labelBgStyle: { fill: "#0b1220", fillOpacity: 0.9 },
+          });
+        }
+      }
+
+      if (showPowerLayer && spec?.needs_power) {
+        if (powerPinId) {
+          out.push({
+            id: `edge-${att.id}-pwr`,
+            type: "smoothstep",
+            source: "board-root",
+            sourceHandle: `pin-${powerPinId}`,
+            target: att.id,
+            targetHandle: "power",
+            label: showLabelsLayer ? powerPinId : undefined,
+            style: { stroke: "#ef4444", strokeWidth: 1.5, opacity: highlight ? 0.85 : 0.2 },
+            labelStyle: { fill: "#fca5a5", fontSize: 8, fontFamily: "monospace" },
+            labelBgStyle: { fill: "#0b1220", fillOpacity: 0.85 },
+          });
+        }
+        if (gndPinId) {
+          out.push({
+            id: `edge-${att.id}-gnd`,
+            type: "smoothstep",
+            source: "board-root",
+            sourceHandle: `pin-${gndPinId}`,
+            target: att.id,
+            targetHandle: "gnd",
+            style: { stroke: "#64748b", strokeWidth: 1.4, strokeDasharray: "3 3", opacity: highlight ? 0.8 : 0.2 },
+          });
+        }
       }
     });
 
-    return { nodes: builtNodes, edges: builtEdges };
+    return out;
   }, [
     accessories,
     attachments,
-    board,
-    handleSelectPin,
+    board.pins,
     selectedAttachment?.id,
     selectedKind,
     selectedPinId,
-    wiring.used_pins,
+    showLabelsLayer,
+    showPowerLayer,
+    showSignalLayer,
   ]);
 
   return (
-    <div className="flex flex-col overflow-hidden rounded-lg border border-white/10 bg-[#070b14]">
-      {/* Schematic Status Bar */}
-      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-white/10 bg-eigenia-shell/95 px-3 py-1.5 font-mono text-[10px]">
-        <div className="flex items-center gap-2">
+    <div className="flex flex-col overflow-hidden rounded-lg border border-white/10 bg-[#060a12]">
+      {/* EDA Layer & Auto-Layout Toolbar */}
+      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-white/10 bg-[#0d1526] px-3 py-1.5 font-mono text-[10px]">
+        <div className="flex flex-wrap items-center gap-1.5">
           {wiring.ok ? (
             <Badge variant="sky">
-              <CheckCircle2 className="h-3 w-3" /> NETLIST VERIFIED
+              <CheckCircle2 className="h-3 w-3" /> ERC PASS
             </Badge>
           ) : (
             <Badge variant="fault">
-              <AlertTriangle className="h-3 w-3" /> {wiring.conflicts.length} PIN CONFLICT(S)
+              <AlertTriangle className="h-3 w-3" /> {wiring.conflicts.length} ERC CONFLICT(S)
             </Badge>
           )}
-          <span className="text-eigenia-muted">
-            Click any item to inspect · Drag board pin → module port to test &amp; connect
+          <span className="flex items-center gap-1 text-eigenia-muted">
+            <Layers className="h-3 w-3 text-eigenia-sky" /> Layers:
           </span>
+          {(
+            [
+              { label: "Signals", on: showSignalLayer, toggle: () => setShowSignalLayer((v) => !v) },
+              { label: "Power/GND", on: showPowerLayer, toggle: () => setShowPowerLayer((v) => !v) },
+              { label: "Net Labels", on: showLabelsLayer, toggle: () => setShowLabelsLayer((v) => !v) },
+            ] as const
+          ).map((layer) => (
+            <button
+              key={layer.label}
+              type="button"
+              onClick={layer.toggle}
+              className={cn(
+                "rounded border px-1.5 py-0.5 transition",
+                layer.on
+                  ? "border-eigenia-sky/60 bg-eigenia-sky/15 text-eigenia-sky"
+                  : "border-white/10 text-eigenia-muted hover:text-white"
+              )}
+            >
+              {layer.label}
+            </button>
+          ))}
         </div>
+
+        <Button
+          size="sm"
+          variant="secondary"
+          className="h-6 px-2 font-mono text-[10px]"
+          onClick={() => setNodes(buildLayeredNodes(true))}
+        >
+          <LayoutGrid className="h-3 w-3" /> Auto-Layout
+        </Button>
       </div>
 
       {/* Verdict Banner (PERMIT / WARN / DENY with exact engineering reasons!) */}
@@ -412,7 +599,7 @@ export function ElectronicSchematicView({
           </ul>
           {verdict.result.decision === "deny" && verdict.result.suggested_pins.length > 0 && (
             <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
-              <span className="text-[10px] text-white">Suggested valid interface(s):</span>
+              <span className="text-[10px] text-white">Quick-Fix Valid Interface:</span>
               {verdict.result.suggested_pins.map((sp) => {
                 const targetAtt = attachments.find((a) => a.id === verdict.attId);
                 return (
@@ -432,13 +619,16 @@ export function ElectronicSchematicView({
         </div>
       )}
 
-      {/* Interactive ReactFlow Schematic Canvas */}
-      <div className="h-[390px] w-full">
+      {/* Draggable, Snappable Orthogonal EDA Schematic Canvas */}
+      <div className="h-[460px] w-full">
         <ReactFlow
           nodes={nodes}
           edges={edges}
           nodeTypes={nodeTypes}
+          onNodesChange={handleNodesChangeWrapped}
           onConnect={handleConnect}
+          snapToGrid
+          snapGrid={[16, 16]}
           onNodeClick={(_e, node) => {
             if (node.id === "board-root") {
               setSelectedKind("board");
@@ -450,9 +640,15 @@ export function ElectronicSchematicView({
             }
           }}
           fitView
+          fitViewOptions={{ padding: 0.16 }}
           proOptions={{ hideAttribution: true }}
         >
-          <Background color="#1e293b" gap={18} />
+          <Background variant={BackgroundVariant.Lines} color="#111c30" gap={24} />
+          <MiniMap
+            nodeColor={(n) => (n.id === "board-root" ? "#e05a10" : "#38bdf8")}
+            maskColor="rgba(6, 10, 18, 0.78)"
+            className="!border !border-white/10 !bg-[#0b1220]"
+          />
           <Controls className="!bg-eigenia-shell !text-white" />
         </ReactFlow>
       </div>
@@ -538,7 +734,7 @@ export function ElectronicSchematicView({
           </div>
         ) : (
           <div className="font-mono text-[11px] text-eigenia-muted">
-            Click the controller board, any pin, or any attached module to highlight its nets and inspect capabilities.
+            Drag any module to arrange the schematic · Drag from any MCU right-edge pin dot to a module terminal to connect.
           </div>
         )}
       </div>

@@ -403,11 +403,22 @@ export async function runMicrobitSelfTest(): Promise<{ ok: boolean; sensors: Mic
 
 export async function chatWithMicrobitCopilot(
   projectId: string,
-  message: string
-): Promise<{ ok: boolean; assistant_reply: string; provider?: string; project: MicrobitProject }> {
+  message: string,
+  canvasContext?: {
+    view_mode?: string;
+    render_mode?: string;
+    selected_attachment_id?: string | null;
+  }
+): Promise<{
+  ok: boolean;
+  assistant_reply: string;
+  provider?: string;
+  client_action?: "export_stl" | "deploy" | null;
+  project: MicrobitProject;
+}> {
   return mbReq(`/api/microbit/projects/${encodeURIComponent(projectId)}/chat`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ message }),
+    body: JSON.stringify({ message, canvas_context: canvasContext }),
   });
 }

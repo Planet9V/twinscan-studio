@@ -414,10 +414,23 @@ export function MicrobitLabStudio(): React.JSX.Element {
     setError(null);
     setNotice(null);
     try {
-      const res = await chatWithMicrobitCopilot(project.id, msg);
+      const res = await chatWithMicrobitCopilot(project.id, msg, {
+        view_mode: viewMode,
+        render_mode: renderMode,
+        selected_attachment_id: selectedAttachmentId,
+      });
       setProject(res.project);
       setCodeDraft(res.project.code);
-      setNotice("AI Co-Pilot updated your 3D Twin, jumper wiring, simulator rules & MicroPython!");
+      setNotice(
+        msg.startsWith("/")
+          ? `CLI executed: ${msg}`
+          : "AI Co-Pilot updated your 3D Twin, schematic wiring, CAD & code!"
+      );
+      if (res.client_action === "export_stl") {
+        void handleExportStl();
+      } else if (res.client_action === "deploy") {
+        void handleDeploy();
+      }
       // Auto-preview the newest rule in 3D if present
       const latestRule = res.project.sim_rules?.[res.project.sim_rules.length - 1];
       if (latestRule?.led_icon) setSimLedIcon(latestRule.led_icon);
@@ -1040,50 +1053,70 @@ export function MicrobitLabStudio(): React.JSX.Element {
           </Card>
         </div>
 
-        {/* RIGHT: Built-In AI Hardware Co-Pilot Chat | MicroPython Code Studio */}
-        <div className="xl:col-span-4">
-          <Card className="flex h-full min-h-[600px] flex-col border-white/10 bg-slate-950/90">
-            <CardHeader className="flex flex-row items-center justify-between border-b border-white/10 px-3.5 py-2.5">
-              <div className="flex gap-1.5">
+        {/* RIGHT: Sticky Always-Visible AI Hardware Co-Pilot Chat & CLI | Code Studio */}
+        <div className="xl:col-span-4 xl:sticky xl:top-3 xl:self-start">
+          <Card className="flex h-[680px] xl:h-[calc(100vh-7rem)] flex-col overflow-hidden border-white/10 bg-slate-950/95 shadow-xl">
+            <CardHeader className="shrink-0 space-y-2 border-b border-white/10 px-3.5 py-2.5">
+              <div className="flex items-center justify-between gap-2">
+                <div className="flex gap-1.5">
+                  <Button
+                    size="sm"
+                    variant={rightTab === "chat" ? "default" : "ghost"}
+                    onClick={() => setRightTab("chat")}
+                    className={cn("h-7 gap-1.5 text-xs cursor-pointer", rightTab === "chat" && "bg-cyan-600 text-white")}
+                  >
+                    <Bot className="h-3.5 w-3.5" /> AI Co-Pilot &amp; CLI
+                  </Button>
+                  <Button
+                    size="sm"
+                    variant={rightTab === "code" ? "default" : "ghost"}
+                    onClick={() => setRightTab("code")}
+                    className={cn("h-7 gap-1.5 text-xs cursor-pointer", rightTab === "code" && "bg-cyan-600 text-white")}
+                  >
+                    <Code2 className="h-3.5 w-3.5" /> Code
+                  </Button>
+                </div>
                 <Button
                   size="sm"
-                  variant={rightTab === "chat" ? "default" : "ghost"}
-                  onClick={() => setRightTab("chat")}
-                  className={cn("h-7 gap-1.5 text-xs cursor-pointer", rightTab === "chat" && "bg-cyan-600 text-white")}
+                  variant="ghost"
+                  onClick={() => void hydrate(project.id)}
+                  className="h-7 px-2 text-slate-400 hover:text-white cursor-pointer"
+                  title="Refresh USB status"
                 >
-                  <Bot className="h-3.5 w-3.5" /> AI Co-Pilot Chat
-                </Button>
-                <Button
-                  size="sm"
-                  variant={rightTab === "code" ? "default" : "ghost"}
-                  onClick={() => setRightTab("code")}
-                  className={cn("h-7 gap-1.5 text-xs cursor-pointer", rightTab === "code" && "bg-cyan-600 text-white")}
-                >
-                  <Code2 className="h-3.5 w-3.5" /> MicroPython (`main.py`)
+                  <RefreshCw className="h-3.5 w-3.5" />
                 </Button>
               </div>
-              <Button
-                size="sm"
-                variant="ghost"
-                onClick={() => void hydrate(project.id)}
-                className="h-7 px-2 text-slate-400 hover:text-white cursor-pointer"
-                title="Refresh USB status"
-              >
-                <RefreshCw className="h-3.5 w-3.5" />
-              </Button>
+
+              {/* Live Canvas Awareness Strip — proves what the AI Co-Pilot sees right now */}
+              <div className="flex flex-wrap items-center gap-1.5 rounded-md border border-cyan-500/25 bg-cyan-950/20 px-2 py-1 font-mono text-[10px] text-cyan-200">
+                <span className="h-1.5 w-1.5 rounded-full bg-emerald-400" />
+                <span className="font-semibold text-white">
+                  {catalog.boards?.[activeBoardId]?.name || catalog.board.name}
+                </span>
+                <span>· {project.attachments.length} part(s)</span>
+                <span>· {viewMode}</span>
+                <span>
+                  · Case: {project.enclosure_config?.enabled ? `${project.enclosure_config.width_mm}×${project.enclosure_config.length_mm}mm` : "OFF"}
+                </span>
+                {selectedAttachmentId && (
+                  <span className="text-eigenia-orange">
+                    · Sel: {project.attachments.find((a) => a.id === selectedAttachmentId)?.label}
+                  </span>
+                )}
+              </div>
             </CardHeader>
 
             {rightTab === "chat" ? (
-              <CardContent className="flex flex-1 flex-col justify-between gap-3 p-3">
-                {/* Chat History */}
-                <div className="flex-1 space-y-2.5 overflow-y-auto pr-1">
+              <CardContent className="flex min-h-0 flex-1 flex-col gap-2.5 p-3">
+                {/* Scrollable Chat & CLI Output Log */}
+                <div className="min-h-0 flex-1 space-y-2.5 overflow-y-auto pr-1">
                   {(project.chat_history || []).length === 0 ? (
                     <div className="space-y-2.5 rounded-xl border border-cyan-500/20 bg-cyan-950/15 p-3 text-xs text-slate-300">
                       <div className="font-semibold text-cyan-300">
-                        Tell me what you want your micro:bit to do!
+                        AI Co-Pilot &amp; Hardware Lab CLI
                       </div>
                       <p className="text-[11px] text-slate-400">
-                        I will attach 3D parts, wire the jumper cables, program the virtual 3D twin so you can test it immediately, and keep the real MicroPython ready to flash.
+                        I see your live 3D board, placed modules, schematic wiring, and 3D-printable enclosure. Ask in plain English or run CLI commands like <code className="text-cyan-300">/status</code>, <code className="text-cyan-300">/wire</code>, <code className="text-cyan-300">/move</code>, or <code className="text-cyan-300">/enclosure auto</code>.
                       </p>
                       <div className="space-y-1.5 pt-1">
                         {QUICK_PROMPTS.map((qp) => (
@@ -1103,14 +1136,14 @@ export function MicrobitLabStudio(): React.JSX.Element {
                       <div
                         key={`msg_${idx}`}
                         className={cn(
-                          "rounded-xl px-3 py-2 text-xs leading-relaxed",
+                          "rounded-xl px-3 py-2 text-xs leading-relaxed whitespace-pre-wrap",
                           m.role === "user"
-                            ? "ml-6 border border-cyan-500/30 bg-cyan-950/50 text-cyan-100"
-                            : "mr-4 border border-white/10 bg-slate-900/90 text-slate-200"
+                            ? "ml-6 border border-cyan-500/30 bg-cyan-950/50 font-mono text-cyan-100"
+                            : "mr-2 border border-white/10 bg-slate-900/90 text-slate-200"
                         )}
                       >
                         <div className="mb-0.5 text-[10px] font-semibold uppercase tracking-wider text-slate-400">
-                          {m.role === "user" ? "You" : "micro:bit AI Co-Pilot"}
+                          {m.role === "user" ? "You / CLI" : "Hardware AI Co-Pilot"}
                         </div>
                         {m.text}
                       </div>
@@ -1119,34 +1152,48 @@ export function MicrobitLabStudio(): React.JSX.Element {
                   {chatBusy && (
                     <div className="flex items-center gap-2 rounded-xl border border-cyan-500/30 bg-slate-900 px-3 py-2 text-xs text-cyan-300">
                       <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                      Wiring 3D twin &amp; writing MicroPython...
+                      Reading canvas &amp; updating 3D twin...
                     </div>
                   )}
                 </div>
 
-                {/* Chat Composer */}
-                <form
-                  onSubmit={(e) => {
-                    e.preventDefault();
-                    void handleSendChat();
-                  }}
-                  className="flex gap-2 border-t border-white/10 pt-2.5"
-                >
-                  <Input
-                    value={chatInput}
-                    onChange={(e) => setChatInput(e.target.value)}
-                    placeholder="e.g. On lift say 'Weeee!', on left button play a chime..."
-                    className="h-9 bg-slate-900 text-xs"
-                  />
-                  <Button
-                    type="submit"
-                    size="sm"
-                    disabled={chatBusy || !chatInput.trim()}
-                    className="h-9 bg-cyan-600 px-3 text-white hover:bg-cyan-500 cursor-pointer"
+                {/* Always-Visible CLI Quick Chips + Chat/CLI Input Composer */}
+                <div className="shrink-0 space-y-2 border-t border-white/10 pt-2">
+                  <div className="flex flex-wrap gap-1 font-mono text-[10px]">
+                    {["/status", "/add ultrasonic", "/enclosure auto", "/stl", "/help"].map((cli) => (
+                      <button
+                        key={cli}
+                        type="button"
+                        onClick={() => void handleSendChat(cli)}
+                        className="rounded border border-white/15 bg-slate-900 px-1.5 py-0.5 text-cyan-300 hover:border-cyan-400 hover:bg-cyan-950/50 cursor-pointer"
+                      >
+                        {cli}
+                      </button>
+                    ))}
+                  </div>
+                  <form
+                    onSubmit={(e) => {
+                      e.preventDefault();
+                      void handleSendChat();
+                    }}
+                    className="flex gap-2"
                   >
-                    <Send className="h-3.5 w-3.5" />
-                  </Button>
-                </form>
+                    <Input
+                      value={chatInput}
+                      onChange={(e) => setChatInput(e.target.value)}
+                      placeholder="> Type /status, /wire, /enclosure or ask AI..."
+                      className="h-9 bg-slate-900 font-mono text-xs"
+                    />
+                    <Button
+                      type="submit"
+                      size="sm"
+                      disabled={chatBusy || !chatInput.trim()}
+                      className="h-9 bg-cyan-600 px-3 text-white hover:bg-cyan-500 cursor-pointer"
+                    >
+                      <Send className="h-3.5 w-3.5" />
+                    </Button>
+                  </form>
+                </div>
               </CardContent>
             ) : (
               <CardContent className="flex flex-1 flex-col gap-2.5 p-3">

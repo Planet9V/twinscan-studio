@@ -20,12 +20,14 @@ from typing import Any, Dict, List, Optional, Sequence
 
 import httpx
 
-from src.microbit.catalog import ACCESSORY_BY_ID, MICROBIT_ACCESSORIES, MICROBIT_V2_PINS
+from src.microbit.catalog import ACCESSORY_BY_ID, BOARD_PROFILES, MICROBIT_ACCESSORIES, MICROBIT_V2_PINS
 from src.microbit.enclosure_cad import (
     auto_fit_enclosure_config,
+    default_attachment_position_mm,
     sanitize_custom_shapes,
     sanitize_enclosure_config,
 )
+from src.microbit.interface_rules import evaluate_interface_connection
 
 MAX_LLM_RETRIES = 3
 
@@ -468,38 +470,253 @@ def _extract_json_obj(text: str) -> Dict[str, Any]:
     return parsed if isinstance(parsed, dict) else {}
 
 
+def _match_accessory(token: str) -> Optional[Dict[str, Any]]:
+    t = token.strip().lower()
+    if not t:
+        return None
+    if t in ACCESSORY_BY_ID:
+        return ACCESSORY_BY_ID[t]
+    for acc in MICROBIT_ACCESSORIES:
+        hay = f"{acc['id']} {acc['name']} {acc.get('ic', '')}".lower()
+        if t in hay:
+            return acc
+    return None
+
+
+def _match_attachment(attachments: Sequence[Dict[str, Any]], token: str) -> Optional[Dict[str, Any]]:
+    t = token.strip().lower()
+    if not t:
+        return None
+    for att in attachments:
+        hay = f"{att.get('id', '')} {att.get('accessory_id', '')} {att.get('label', '')}".lower()
+        if t in hay:
+            return att
+    return None
+
+
+def execute_copilot_cli_command(
+    project: Dict[str, Any],
+    command_text: str,
+    canvas_context: Optional[Dict[str, Any]] = None,
+) -> Dict[str, Any]:
+    """Execute a slash/CLI hardware command directly against the live 3D canvas state.
+
+    Supported commands: ``/help``, ``/status``, ``/add``, ``/wire``, ``/move``,
+    ``/enclosure``, ``/stl``, ``/deploy``.
+    """
+    raw = command_text.strip()
+    parts = raw.split()
+    cmd = parts[0].lower()
+    args = parts[1:]
+
+    board_id = str(project.get("board_id") or "microbit_v2")
+    board = BOARD_PROFILES.get(board_id) or BOARD_PROFILES["microbit_v2"]
+    attachments = [dict(a) for a in (project.get("attachments") or [])]
+    sim_rules = _sanitize_sim_rules(project.get("sim_rules") or [])
+    enclosure_cfg = sanitize_enclosure_config(project.get("enclosure_config"))
+    custom_shapes = sanitize_custom_shapes(project.get("custom_shapes"))
+    ctx = canvas_context or {}
+    client_action: Optional[str] = None
+
+    if cmd in {"/help", "/?"}:
+        reply = (
+            "Hardware Lab CLI Commands:\n"
+            "• /status — inspect everything currently on the 3D canvas\n"
+            "• /add <part> [pin] — place & wire a component (e.g. /add ultrasonic, /add temp, /add servo P0)\n"
+            "• /wire <part> <pin> — validate & connect a component pin via electrical rules\n"
+            "• /move <part> <x> <y> [z] — move a 3D part to exact millimeter coordinates\n"
+            "• /enclosure [auto|snap|stand|tray|plate|off] [wall_mm] — configure 3D-printable enclosure\n"
+            "• /stl — export binary 3D-printer .STL file\n"
+            "• /deploy — flash & run code on the real connected board"
+        )
+    elif cmd == "/status":
+        att_lines = [
+            f"- {a.get('label')} ({a.get('accessory_id')}) on {a.get('pin')}"
+            + (f"/{a.get('secondary_pin')}" if a.get("secondary_pin") else "")
+            + f" @ {a.get('position_mm') or [0, -34, 0]} mm"
+            for a in attachments
+        ]
+        enc_line = (
+            f"ON ({enclosure_cfg['style']} {enclosure_cfg['width_mm']}×{enclosure_cfg['length_mm']}×{enclosure_cfg['height_mm']} mm, wall {enclosure_cfg['wall_mm']} mm)"
+            if enclosure_cfg.get("enabled")
+            else "OFF"
+        )
+        sel_id = ctx.get("selected_attachment_id")
+        sel_att = next((a for a in attachments if a.get("id") == sel_id), None) if sel_id else None
+        reply = (
+            f"Live Canvas State [{ctx.get('view_mode', 'physical').upper()} | {ctx.get('render_mode', 'solid').upper()}]:\n"
+            f"• Board: {board['name']} ({board.get('dimensions_mm')} mm, {board['logic_v']}V logic)\n"
+            f"• Selected: {sel_att['label'] if sel_att else 'None'}\n"
+            f"• Enclosure: {enc_line} · Custom Shapes: {len(custom_shapes)}\n"
+            f"• Placed Parts ({len(attachments)}):\n"
+            + ("\n".join(att_lines) if att_lines else "  (none yet — try /add ultrasonic or /add temp)")
+        )
+    elif cmd == "/add":
+        if not args:
+            reply = "Usage: /add <part> [pin] — e.g. /add ultrasonic, /add temp, /add touch, /add matrix, /add servo P0"
+        else:
+            spec = _match_accessory(args[0])
+            if not spec:
+                reply = f"Unknown part '{args[0]}'. Available: {', '.join(a['id'] for a in MICROBIT_ACCESSORIES)}"
+            else:
+                board_def = (spec.get("default_pins_by_board") or {}).get(board_id) or {}
+                pin = (args[1] if len(args) > 1 else board_def.get("pin") or spec["default_pin"]).upper()
+                verdict = evaluate_interface_connection(
+                    board_id=board_id,
+                    accessory_id=spec["id"],
+                    target_pin=pin,
+                    existing_attachments=attachments,
+                )
+                if not verdict["allowed"]:
+                    sug = ", ".join(verdict["suggested_pins"]) or "switch board"
+                    reply = f"[DENIED] Cannot add {spec['name']} on {pin}: {' '.join(verdict['reasons'])} (Suggested: {sug})"
+                else:
+                    attachments.append(
+                        {
+                            "id": f"att_{uuid.uuid4().hex[:6]}",
+                            "accessory_id": spec["id"],
+                            "label": spec["name"],
+                            "pin": pin,
+                            "secondary_pin": verdict.get("auto_secondary_pin") or board_def.get("secondary_pin") or spec.get("secondary_pin"),
+                            "position_mm": default_attachment_position_mm(len(attachments), len(attachments) + 1, board_id),
+                            "rotation_deg": [0.0, 0.0, 0.0],
+                        }
+                    )
+                    reply = f"[{verdict['decision'].upper()}] Placed {spec['name']} on {pin}. {' '.join(verdict['reasons'])}"
+    elif cmd == "/wire":
+        if len(args) < 2:
+            reply = "Usage: /wire <part> <pin> — e.g. /wire servo P1 or /wire temp P19"
+        else:
+            att = _match_attachment(attachments, args[0])
+            target_pin = args[1].upper()
+            if not att:
+                reply = f"No placed part matching '{args[0]}'. Use /status to see placed parts."
+            else:
+                verdict = evaluate_interface_connection(
+                    board_id=board_id,
+                    accessory_id=str(att.get("accessory_id")),
+                    target_pin=target_pin,
+                    existing_attachments=attachments,
+                    attachment_id=str(att.get("id")),
+                )
+                if not verdict["allowed"]:
+                    sug = ", ".join(verdict["suggested_pins"]) or "none on this board"
+                    reply = f"[DENIED] {att['label']} ↔ {target_pin}: {' '.join(verdict['reasons'])} Suggested: {sug}"
+                else:
+                    att["pin"] = target_pin
+                    if verdict.get("auto_secondary_pin"):
+                        att["secondary_pin"] = verdict["auto_secondary_pin"]
+                    reply = f"[{verdict['decision'].upper()}] Wired {att['label']} → {target_pin}. {' '.join(verdict['reasons'])}"
+    elif cmd == "/move":
+        if len(args) < 3:
+            reply = "Usage: /move <part> <x_mm> <y_mm> [z_mm] — e.g. /move servo 30 -35 0"
+        else:
+            att = _match_attachment(attachments, args[0])
+            if not att:
+                reply = f"No placed part matching '{args[0]}'. Use /status to see placed parts."
+            else:
+                try:
+                    x = round(float(args[1]), 1)
+                    y = round(float(args[2]), 1)
+                    z = round(float(args[3]), 1) if len(args) > 3 else float((att.get("position_mm") or [0, 0, 0])[2])
+                    att["position_mm"] = [x, y, z]
+                    reply = f"Moved {att['label']} to ({x}, {y}, {z}) mm on the 3D canvas."
+                except ValueError:
+                    reply = "Coordinates must be numbers in mm, e.g. /move servo 25 -40 0"
+    elif cmd == "/enclosure":
+        sub = args[0].lower() if args else "auto"
+        if sub == "off":
+            enclosure_cfg["enabled"] = False
+            reply = "Hid the 3D-printable enclosure shell."
+        else:
+            enclosure_cfg = auto_fit_enclosure_config(board_id, attachments, custom_shapes, existing=enclosure_cfg)
+            style_map = {
+                "snap": "snap_fit_case",
+                "stand": "desk_stand",
+                "tray": "open_tray_cradle",
+                "plate": "mounting_plate_bracket",
+                "box": "box_with_lid",
+            }
+            if sub in style_map:
+                enclosure_cfg["style"] = style_map[sub]
+            if len(args) > 1:
+                try:
+                    enclosure_cfg["wall_mm"] = round(max(1.2, min(6.0, float(args[1]))), 2)
+                except ValueError:
+                    pass
+            reply = (
+                f"Auto-fitted 3D-printable {enclosure_cfg['style'].replace('_', ' ')} enclosure: "
+                f"{enclosure_cfg['width_mm']}×{enclosure_cfg['length_mm']}×{enclosure_cfg['height_mm']} mm "
+                f"(wall {enclosure_cfg['wall_mm']} mm). Run /stl to download for your 3D printer!"
+            )
+    elif cmd == "/stl":
+        if not enclosure_cfg.get("enabled"):
+            enclosure_cfg = auto_fit_enclosure_config(board_id, attachments, custom_shapes, existing=enclosure_cfg)
+        client_action = "export_stl"
+        reply = "Triggering binary 3D-printer .STL export of your enclosure & custom shapes..."
+    elif cmd == "/deploy":
+        client_action = "deploy"
+        reply = f"Triggering live code deployment to your connected {board['name']}..."
+    else:
+        reply = f"Unknown CLI command '{cmd}'. Type /help to see all Hardware Lab CLI commands."
+
+    code = compile_rules_to_micropython(attachments, sim_rules, project_name=str(project.get("name") or "Prototype"))
+    return {
+        "assistant_reply": reply,
+        "attachments": attachments,
+        "sim_rules": sim_rules,
+        "enclosure_config": enclosure_cfg,
+        "custom_shapes": custom_shapes,
+        "code": code,
+        "provider": "hardware_lab_cli",
+        "client_action": client_action,
+    }
+
+
 async def run_microbit_copilot_turn(
     *,
     project: Dict[str, Any],
     user_message: str,
     openrouter_api_key: Optional[str] = None,
     openrouter_model: str = "google/gemini-2.5-flash",
+    canvas_context: Optional[Dict[str, Any]] = None,
 ) -> Dict[str, Any]:
-    """Run one conversational AI Co-Pilot turn updating 3D parts, sim_rules, and MicroPython."""
+    """Run one conversational AI Co-Pilot or CLI turn with full live 3D canvas awareness."""
+    if user_message.strip().startswith("/"):
+        return execute_copilot_cli_command(project, user_message, canvas_context=canvas_context)
+
     if not openrouter_api_key:
         return apply_deterministic_copilot_fallback(project, user_message)
 
+    board_id = str(project.get("board_id") or "microbit_v2")
+    board = BOARD_PROFILES.get(board_id) or BOARD_PROFILES["microbit_v2"]
     acc_summary = [
-        {"id": a["id"], "name": a["name"], "allowed_pins": a["allowed_signal_pins"], "default_pin": a["default_pin"]}
+        {"id": a["id"], "name": a["name"], "allowed_pins": a["allowed_signal_pins"], "default_pin": a["default_pin"], "dimensions_mm": a.get("dimensions_mm")}
         for a in MICROBIT_ACCESSORIES
     ]
     system_prompt = (
-        "You are an expert BBC micro:bit v2.2 Hardware & MicroPython Co-Pilot embedded in a live 3D Digital Twin simulator.\n"
+        f"You are an expert Hardware, CAD & Code Co-Pilot embedded in the live 3D Digital Twin workbench for {board['name']}.\n"
+        "You can see the user's exact 3D canvas state (board, placed parts with mm coordinates, selected part, schematic wiring, and 3D-printable enclosure).\n"
         "You MUST return ONLY raw JSON (no markdown fences) with keys:\n"
-        "- assistant_reply (string, concise friendly explanation of what changed and how to test it in 3D)\n"
-        "- attachments (array of {accessory_id, label, pin, secondary_pin} using ONLY valid catalog IDs and conflict-free pins)\n"
+        "- assistant_reply (string, concise friendly explanation referencing what you see on the canvas)\n"
+        "- attachments (array of {id, accessory_id, label, pin, secondary_pin, position_mm, rotation_deg} using ONLY valid catalog IDs)\n"
         "- sim_rules (array of {trigger, led_icon, speak_text, sound_effect, servo_angle, neopixel_hex})\n"
+        "- enclosure_config (optional object to enable/update the 3D-printable enclosure)\n"
         f"Valid triggers: {sorted(VALID_TRIGGERS)}\n"
         f"Valid led_icons: {sorted(VALID_LED_ICONS)}\n"
         f"Valid sound_effects: {sorted(VALID_SOUNDS)}\n"
         f"Valid accessories catalog: {json.dumps(acc_summary)}\n"
-        f"Valid pins: {[p['id'] for p in MICROBIT_V2_PINS]}\n"
-        "Preserve existing attachments and sim_rules unless the user asks to modify or remove them."
+        f"Valid pins for {board['name']}: {[p['id'] for p in board['pins']]}\n"
+        "Preserve existing attachments, positions, enclosure_config, and sim_rules unless the user asks to modify or remove them."
     )
 
     state_msg = (
-        f"Current project '{project.get('name')}':\n"
+        f"Current project '{project.get('name')}' on board '{board['name']}':\n"
+        f"canvas_context={json.dumps(canvas_context or {})}\n"
         f"attachments={json.dumps(project.get('attachments') or [])}\n"
+        f"wiring={json.dumps(project.get('wiring') or {})}\n"
+        f"enclosure_config={json.dumps(project.get('enclosure_config') or {})}\n"
+        f"custom_shapes={json.dumps(project.get('custom_shapes') or [])}\n"
         f"sim_rules={json.dumps(project.get('sim_rules') or [])}\n\n"
         f"User request: {user_message}"
     )

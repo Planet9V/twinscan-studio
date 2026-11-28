@@ -4,14 +4,14 @@
 
 **One local Docker workspace to drive real robots, scan rooms into exportable 3D models, and prototype Raspberry Pi hardware without cloud lock-in.**
 
-[![Version 2.1.0](https://img.shields.io/badge/version-2.1.0-E05A10?style=flat-square)](CHANGELOG.md)
+[![Version 2.2.0](https://img.shields.io/badge/version-2.2.0-E05A10?style=flat-square)](CHANGELOG.md)
 [![Python 3.13](https://img.shields.io/badge/Python-3.13-3776AB?style=flat-square&logo=python&logoColor=white)](requirements.txt)
 [![Next.js 16](https://img.shields.io/badge/Next.js-16.4-000000?style=flat-square&logo=nextdotjs&logoColor=white)](frontend/package.json)
 [![ROS 2 Humble](https://img.shields.io/badge/ROS%202-Humble%20%2B%20Noetic-E05A10?style=flat-square&logo=ros&logoColor=white)](src/robot/ros_profiles.py)
 [![Three.js & Babylon.js](https://img.shields.io/badge/3D%20Engines-Three.js%20%2B%20Babylon.js-38BDF8?style=flat-square)](frontend/src/components/twin3d)
 [![PostgreSQL 18 + pgvector](https://img.shields.io/badge/PostgreSQL-18%20%2B%20pgvector-336791?style=flat-square&logo=postgresql&logoColor=white)](docker-compose.yml)
 [![Neo4j 5](https://img.shields.io/badge/Neo4j-5%20Graph-008CC1?style=flat-square&logo=neo4j&logoColor=white)](src/graph/neo4j_store.py)
-[![Tests](https://img.shields.io/badge/pytest-220%20passing-10B981?style=flat-square)](tests)
+[![Tests](https://img.shields.io/badge/pytest-245%20passing-10B981?style=flat-square)](tests)
 [![License: Apache 2.0](https://img.shields.io/badge/License-Apache%202.0-blue?style=flat-square)](LICENSE)
 
 [Quick Start](#quick-start-3-commands) · [Live Screenshots](#inside-the-studio) · [Flagship PuppyPi Pro Example](#flagship-example-hiwonder-puppypi-pro) · [Architecture](#system-architecture) · [Full Wiki (`docs/wiki/`)](docs/wiki/README.md) · [Early Bird Founders](#early-bird-maker-founders-50-spots)
@@ -45,13 +45,18 @@ Every capability below was built and tested against a real **Hiwonder PuppyPi Pr
 | **Live LD19 LiDAR Rate** | `5.0–6.9 Hz`, single-instance deduplicated (`0` timeouts) | `src/robot/ssh_manager.py` |
 | **Battery & RTH Telemetry** | Live 2S LiPo voltage (`8.30 V` / `95%`), auto-RTH at `7.10 V` | `src/robot/explorer_engine.py` |
 | **Cloud Dependency** | `0` required cloud accounts for video, voice, or LiDAR | `src/devices/local_camera_bridge.py` |
-| **Automated Verification** | `220` passing `pytest` tests (`0` failures), `18` Next.js 16 routes | `tests/` + `frontend/` |
+| **Automated Verification** | `245` passing `pytest` tests (`0` failures), `18` Next.js 16 routes | `tests/` + `frontend/` |
 
 ---
 
-## What's New in `v2.1.0`
+## What's New in `v2.2.0`
 
-- **Universal Multi-Board 3D Hardware Lab, EDA Schematic & CSG Boolean CAD Studio (`/microbit`):** Switchable photorealistic PBR Three.js `r187` workbench (`RoomEnvironment` IBL, `ACESFilmic`, `EffectComposer`, direct plane drag with magnetic grid snap & smart alignment guides) for **BBC micro:bit v2.2**, **Raspberry Pi 5 16 GB**, and **Hiwonder PuppyPi Pro**, featuring a drag-and-drop **Hiwonder Sensor Library**, layered KiCad-style draggable **EDA Schematic** with electrical/protocol `PERMIT/WARN/DENY` rules, a **`manifold3d` CSG Boolean CAD & 3D-Printing Studio** (chronological Feature Tree with real `JOIN`/`CUT`/`INTERSECT` booleans, M2/M2.5/M3 brass heat-set insert bosses, `.STL`/`.OBJ`/`.GLB` import, 7 engineering materials `PLA+/PETG/ABS/ASA/TPU 95A/PA-CF/SLA Resin`, automated DFM printability analysis, and `.3MF`/`.STL`/`.GLB` export), and a sticky **AI Co-Pilot & Hardware Lab CLI**.
+- **Full-Bleed 4-Mode Engineering CAD, EDA Schematic & 3D-Printing Studio (`/microbit`):**
+  - **4 Synchronized Views:** `1. Physical 3D`, `2. Schematic` (layered KiCad-style draggable React Flow EDA schematic with `PERMIT/WARN/DENY` electrical rules), `3. CAD Solid` (`manifold3d` watertight CSG Boolean Feature Tree with `JOIN`/`CUT`/`INTERSECT`, M2/M2.5/M3 brass heat-set insert bosses, Photo → 3D Emboss/Deboss, and `.STL`/`.OBJ`/`.GLB` mesh import), and `4. Print Plate` (real selected 3D printer build bed & cage).
+  - **Pro CAD Engineering Tools:** Split-Body Base + Mating Lid (exploded or laid flat side-by-side on the Print Plate), Overhang Heatmap, interactive 3D Section-Cut Plane (`X | Y | Z`), CAD ViewCube, Undo/Redo (`Cmd+Z`), real 3D Boolean Collision Check (`hardware ^ enclosure`) + 1-Click Auto-Clear, direct 3D dragging of CAD `CUT`/`JOIN` features, and Custom Component Builder (`+ Custom Part`).
+  - **Concept → 3D-Printed Prototype Pipeline (`Tab 4: Prototype Pack`):** Live Power Budget + 125% PSU headroom, unified Electronics + Hardware + Filament BOM (`.csv`), 3D Wire Cut List (mm + AWG), 4-Gate Readiness & Stale-Enclosure Alerts, and 1-Click Maker Release `.ZIP` (`.3mf`, `.stl`, `bom.csv`, `wire_cut_list.csv`, firmware, `ASSEMBLY_AND_BRINGUP.md`).
+  - **Virtual Sensor Workbench & AI Co-Pilot CSG CLI:** Interactive Temp/Humidity/Ultrasonic/Light/Servo sliders, Pin-State Logic Analyzer, live 3-channel SVG Telemetry Plotter + USB `/dev/ttyACM0` Serial Console, and CSG CLI commands (`/procase`, `/split-lid`, `/material`, `/check-collisions`, `/pack`).
+  - **Dependencies:** Added `manifold3d>=3.0.0,<4.0.0` in `requirements.txt` for watertight solid CSG boolean geometry.
 - **Standalone Compositional Room Twin Studio (`/room-studio`):** Full-bleed Three.js `r187` Photo-to-3D PBR `.glb` + 3DGS room builder with OpenRouter Vision scene-graph object boxing, multi-provider image-to-3D (`local_depth3d`, `fal-ai/trellis-2`, `hunyuan-3d`, `tripo3d`), `TransformControls`, `.glb` export, and an AI Next-Best-View Ghost Camera Capture Coach.
 - **Dedicated SLAM Mapping Studio (`/slam`):** Live ROS 2 Humble Occupancy-Grid SLAM (`slam_toolbox` / `hiwonder_slam`) on PuppyPi Pro's LD19 360° LiDAR with live mapped-area (`m²`) & wall-cell telemetry and 1-click **Export → 3D Digital Twin `.glb`**.
 - **Overwatch Multi-Camera Stage & Self-Calibration (`/overwatch`):** Spotlight Main+Mini stage layouts, Camera Manager Drawer with automatic **Raspberry Pi 5 4K webcam** (`:8090/stream.mjpg`) discovery & puller, and a 4-tab Guided Self-Calibration Wizard.

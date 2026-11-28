@@ -43,6 +43,7 @@ import {
 import { ComponentToolbar } from "@/components/microbit/ComponentToolbar";
 import { ElectronicSchematicView } from "@/components/microbit/ElectronicSchematicView";
 import { CadStudioPanel } from "@/components/microbit/CadStudioPanel";
+import { VirtualSensorWorkbench } from "@/components/microbit/VirtualSensorWorkbench";
 import {
   addPhotoCadFeature,
   autoClearCadCollisions,
@@ -1522,6 +1523,33 @@ export function MicrobitLabStudio(): React.JSX.Element {
               onExportPrototypeZip={() => void handleExportPrototypeZip()}
             />
           )}
+
+          {/* Virtual Sensor Sliders, Pin Logic & Live USB Serial Telemetry Plotter */}
+          <VirtualSensorWorkbench
+            attachments={project.attachments}
+            pins={activePins}
+            simServoAngle={simServoAngle}
+            simNeopixelHex={simNeopixelHex}
+            liveSensors={liveSensors}
+            hwConnected={Boolean(hwStatus?.connected)}
+            consoleLog={consoleLog}
+            onChangeServoAngle={(deg) => setSimServoAngle(deg)}
+            onVirtualTrigger={handleVirtualTrigger}
+            onPollHardwareSensors={() => {
+              void readMicrobitSensors()
+                .then((res) => {
+                  setLiveSensors(res.sensors);
+                  setConsoleLog(
+                    `[USB TELEMETRY] Accel=(${res.sensors.ax}, ${res.sensors.ay}, ${res.sensors.az}) mg | Temp=${res.sensors.temp_c}°C | Light=${res.sensors.light}/255 | Sound=${res.sensors.sound}/255`
+                  );
+                })
+                .catch((err) =>
+                  setConsoleLog(`[USB READ ERR] ${err instanceof Error ? err.message : "Read failed"}`)
+                );
+            }}
+            onRunSelfTest={() => void handleSelfTest()}
+            onClearConsole={() => setConsoleLog("")}
+          />
 
           {/* Pinout Schematic Inspector */}
           <Card className="border-white/10 bg-slate-950/90">

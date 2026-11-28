@@ -4,6 +4,26 @@ All notable changes to **Eigenia // TwinScan Studio** are documented in this fil
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [2.2.0] - 2026-11-28
+
+### Added
+- **Full-Bleed 4-Mode Engineering CAD & 3D-Printing Studio (`/microbit`):**
+  - Collapsible Left & Right docks (`PanelLeftClose`/`PanelRightClose`) expanding the Three.js `r187` viewport to full width (`h-[540px]`), plus an interactive **CAD ViewCube (`ViewHelper`)**, **Undo / Redo stack (`Cmd+Z` / `Cmd+Shift+Z`, 40 snapshots)**, and **3D Section-Cut Plane (`OFF | X | Y | Z` + mm slider)**.
+  - **4th Viewport Mode: `4. Print Plate`** rendering the real selected 3D printer build bed (`Bambu X1C`, `A1 Mini`, `Prusa MK4S`, `Voron 2.4`, `Formlabs Form 4`) and build-volume wireframe cage.
+  - **Split-Body Base + Mating Lid** (`split_lid_enabled`, `split_z_mm`, `lid_explode_mm`) that automatically lays the base and flipped lid flat side-by-side on the Print Plate for support-free 3D printing.
+  - **Overhang Heatmap** painting faces steeper than the selected material's `max_overhang_deg` directly in crimson on the live `.GLB` solid.
+  - **Real 3D Boolean Collision / Interference Detection (`hardware ^ enclosure`)** via `manifold3d` with crimson wireframe alerts and **1-Click Auto-Clear** carving material-tolerance clearance pockets.
+  - **Direct 3D Dragging of CAD `CUT` / `JOIN` / `INTERSECT` Tool Features** on the workbench plane with magnetic grid snap.
+  - **Photo → 3D Emboss (`JOIN`) / Deboss (`CUT`)** relief generator directly inside the CSG Feature Tree.
+  - **Custom Component Builder (`+ Custom Part`)** persisting user-defined sensors, actuators, displays, and PCBs (mm dimensions, voltage, peak mA, cost, protocol, color) to `data/custom_components.json`.
+  - **Engineering Concept → 3D-Printed Prototype Pipeline (`Tab 4: Prototype Pack`):** Live Power Budget + 125% PSU headroom + regulator overload guard, unified Electronics + Brass Inserts + SHCS Screws + Filament BOM (`.csv`), 3D Wire Cut List (mm + AWG), 4-Gate Readiness & Stale-Enclosure Impact Alerts, and 1-Click Maker Release `.ZIP` Package.
+  - **AI Co-Pilot CSG CLI:** Added `/procase`, `/split-lid`, `/material <id>`, `/check-collisions`, and `/pack`.
+  - **Virtual Sensor Workbench, Pin-State Logic Analyzer & Live USB Serial Telemetry Plotter:** Interactive Temp, Humidity, Ultrasonic cm, Light, and Servo PWM sliders driving live 3D actuators, real-time pin logic badges, 3-channel SVG telemetry sparklines, and `/dev/ttyACM0` serial console.
+
+### Changed
+- Added `manifold3d>=3.0.0,<4.0.0` to `requirements.txt` for guaranteed-watertight solid CSG boolean operations and pure-stdlib 3MF Core Spec v1.2.3 export.
+- Removed unused legacy `EnclosureModelingPanel.tsx` in favor of the unified `CadStudioPanel.tsx`.
+
 ## [2.1.0] - 2026-11-28
 
 ### Added

@@ -12,13 +12,20 @@ import {
   GripVertical,
   HelpCircle,
   Loader2,
+  PanelLeftClose,
+  PanelLeftOpen,
+  PanelRightClose,
+  PanelRightOpen,
   Play,
   Plus,
+  Redo2,
   RefreshCw,
   Save,
+  Scissors,
   Send,
   Sparkles,
   Trash2,
+  Undo2,
   Volume2,
   VolumeX,
   Wand2,
@@ -37,6 +44,7 @@ import { ComponentToolbar } from "@/components/microbit/ComponentToolbar";
 import { ElectronicSchematicView } from "@/components/microbit/ElectronicSchematicView";
 import { CadStudioPanel } from "@/components/microbit/CadStudioPanel";
 import {
+  addPhotoCadFeature,
   autoFitProjectEnclosure,
   chatWithMicrobitCopilot,
   createMicrobitProject,
@@ -194,10 +202,17 @@ export function MicrobitLabStudio(): React.JSX.Element {
   const [dragOverCanvas, setDragOverCanvas] = useState(false);
   const [infoAccId, setInfoAccId] = useState<string | null>(null);
 
-  // 3-View CAD & Enclosure Studio State
-  const [viewMode, setViewMode] = useState<"physical" | "schematic" | "structure">("physical");
+  // 4-View Full-Bleed CAD & Print Plate Studio State
+  const [viewMode, setViewMode] = useState<"physical" | "schematic" | "structure" | "plate">("physical");
   const [renderMode, setRenderMode] = useState<RenderMaterialMode>("solid");
   const [snapMm, setSnapMm] = useState<number>(2.54);
+  const [sectionAxis, setSectionAxis] = useState<"none" | "x" | "y" | "z">("none");
+  const [sectionPosMm, setSectionPosMm] = useState<number>(18);
+  const [showOverhangHeatmap, setShowOverhangHeatmap] = useState<boolean>(false);
+  const [leftOpen, setLeftOpen] = useState<boolean>(true);
+  const [rightOpen, setRightOpen] = useState<boolean>(true);
+  const [undoStack, setUndoStack] = useState<Array<{ attachments: MicrobitAttachment[]; cad_document?: CadDocument }>>([]);
+  const [redoStack, setRedoStack] = useState<Array<{ attachments: MicrobitAttachment[]; cad_document?: CadDocument }>>([]);
   const [selectedAttachmentId, setSelectedAttachmentId] = useState<string | null>(null);
   const [showWires, setShowWires] = useState<boolean>(true);
   const [stlStats, setStlStats] = useState<StlExportStats | null>(null);
@@ -344,9 +359,106 @@ export function MicrobitLabStudio(): React.JSX.Element {
     [project]
   );
 
+  const pushUndoSnapshot = useCallback((proj: MicrobitProject) => {
+    setUndoStack((prev) => [
+      ...prev.slice(-39),
+      {
+        attachments: JSON.parse(JSON.stringify(proj.attachments || [])),
+        cad_document: proj.cad_document ? JSON.parse(JSON.stringify(proj.cad_document)) : undefined,
+      },
+    ]);
+    setRedoStack([]);
+  }, []);
+
+  const handleUndo = useCallback(async () => {
+    if (!project || undoStack.length === 0) return;
+    const prev = undoStack[undoStack.length - 1];
+    setUndoStack((s) => s.slice(0, -1));
+    setRedoStack((r) => [
+      ...r,
+      {
+        attachments: JSON.parse(JSON.stringify(project.attachments || [])),
+        cad_document: project.cad_document ? JSON.parse(JSON.stringify(project.cad_document)) : undefined,
+      },
+    ]);
+    const res = await updateMicrobitProject(project.id, {
+      attachments: prev.attachments,
+      cad_document: prev.cad_document,
+    });
+    setProject(res.project);
+    setCadRev((v) => v + 1);
+    setNotice("Undid last design change.");
+  }, [project, undoStack]);
+
+  const handleRedo = useCallback(async () => {
+    if (!project || redoStack.length === 0) return;
+    const next = redoStack[redoStack.length - 1];
+    setRedoStack((r) => r.slice(0, -1));
+    setUndoStack((u) => [
+      ...u,
+      {
+        attachments: JSON.parse(JSON.stringify(project.attachments || [])),
+        cad_document: project.cad_document ? JSON.parse(JSON.stringify(project.cad_document)) : undefined,
+      },
+    ]);
+    const res = await updateMicrobitProject(project.id, {
+      attachments: next.attachments,
+      cad_document: next.cad_document,
+    });
+    setProject(res.project);
+    setCadRev((v) => v + 1);
+    setNotice("Redid design change.");
+  }, [project, redoStack]);
+
+  // Keyboard shortcuts: Cmd/Ctrl+Z (Undo), Cmd/Ctrl+Shift+Z (Redo)
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "z") {
+        const tag = (e.target as HTMLElement | null)?.tagName?.toLowerCase();
+        if (tag === "input" || tag === "textarea") return;
+        e.preventDefault();
+        if (e.shiftKey) void handleRedo();
+        else void handleUndo();
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [handleUndo, handleRedo]);
+
+  const handleAddPhotoCadFeature = useCallback(
+    async (payload: {
+      name: string;
+      image_b64: string;
+      operation: CadBooleanOp;
+      width_mm: number;
+      length_mm: number;
+      height_mm: number;
+      invert: boolean;
+    }) => {
+      if (!project) return;
+      pushUndoSnapshot(project);
+      setBusy("photo");
+      setError(null);
+      try {
+        const res = await addPhotoCadFeature(project.id, payload);
+        setProject(res.project);
+        setSelectedCadFeatureId(res.feature.id);
+        setCadRev((v) => v + 1);
+        setViewMode("structure");
+        setNotice(`Added Photo → 3D ${payload.operation.toUpperCase()} feature: ${res.feature.name}`);
+      } catch (err) {
+        setError(err instanceof Error ? err.message : "Photo-to-3D feature failed.");
+      } finally {
+        setBusy(null);
+      }
+    },
+    [project, pushUndoSnapshot]
+  );
+
   const handleUpdateCadDoc = useCallback(
     (nextDoc: CadDocument) => {
       if (!project) return;
+      pushUndoSnapshot(project);
       setProject({ ...project, cad_document: nextDoc });
       if (cadDebounceRef.current) window.clearTimeout(cadDebounceRef.current);
       const pid = project.id;
@@ -840,9 +952,10 @@ export function MicrobitLabStudio(): React.JSX.Element {
         </div>
       )}
 
-      {/* 3-Column Workbench */}
-      <div className="grid grid-cols-1 gap-4 xl:grid-cols-12">
-        {/* LEFT: Visual Component Toolbar (SVG icons, mm dimensions, drag onto 3D canvas) */}
+      {/* Full-Bleed Collapsible 3-Column Studio Workbench */}
+      <div className="grid grid-cols-1 gap-3 xl:grid-cols-12">
+        {/* LEFT: Collapsible Visual Hardware Toolbar */}
+        {leftOpen && (
         <div className="space-y-3 xl:col-span-3">
           <Card className="border-white/10 bg-slate-950/90">
             <CardHeader className="pb-2">
@@ -883,38 +996,80 @@ export function MicrobitLabStudio(): React.JSX.Element {
             </CardContent>
           </Card>
         </div>
+        )}
 
-        {/* CENTER: 3-Mode Interactive Workbench (Physical 3D Twin | Schematic | 3D Print Structure) */}
-        <div className="space-y-4 xl:col-span-5">
+        {/* CENTER: Full-Bleed 4-Mode Interactive CAD & Hardware Studio */}
+        <div
+          className={cn(
+            "space-y-3",
+            leftOpen && rightOpen
+              ? "xl:col-span-5"
+              : leftOpen || rightOpen
+                ? "xl:col-span-9"
+                : "xl:col-span-12"
+          )}
+        >
           <Card className="overflow-hidden border-white/10 bg-slate-950/90">
             <CardHeader className="space-y-2 border-b border-white/10 px-3.5 py-2.5">
-              {/* Row 1: 3 Synchronized View Mode Tabs */}
+              {/* Row 1: Dock Toggles + 4 Synchronized View Tabs + Undo/Redo + Camera Views */}
               <div className="flex flex-wrap items-center justify-between gap-2">
-                <div className="flex items-center gap-1 rounded-md border border-white/10 bg-eigenia-obsidian p-0.5 font-mono text-[10px]">
-                  {(
-                    [
-                      { id: "physical", label: "1. Physical 3D Twin" },
-                      { id: "schematic", label: "2. Electronic Schematic" },
-                      { id: "structure", label: "3. 3D-Print Structure" },
-                    ] as const
-                  ).map((tab) => (
-                    <button
-                      key={tab.id}
-                      type="button"
-                      onClick={() => setViewMode(tab.id)}
-                      className={cn(
-                        "rounded px-2.5 py-1 font-semibold transition",
-                        viewMode === tab.id
-                          ? "bg-eigenia-orange text-black"
-                          : "text-eigenia-muted hover:text-white"
-                      )}
-                    >
-                      {tab.label}
-                    </button>
-                  ))}
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <Button
+                    size="sm"
+                    variant="ghost"
+                    onClick={() => setLeftOpen((v) => !v)}
+                    title={leftOpen ? "Collapse Left Parts Dock" : "Expand Left Parts Dock"}
+                    className="h-6 px-1.5 text-slate-300 hover:text-white cursor-pointer"
+                  >
+                    {leftOpen ? <PanelLeftClose className="h-3.5 w-3.5" /> : <PanelLeftOpen className="h-3.5 w-3.5" />}
+                  </Button>
+                  <div className="flex flex-wrap items-center gap-1 rounded-md border border-white/10 bg-eigenia-obsidian p-0.5 font-mono text-[10px]">
+                    {(
+                      [
+                        { id: "physical", label: "1. Physical 3D" },
+                        { id: "schematic", label: "2. Schematic" },
+                        { id: "structure", label: "3. CAD Solid" },
+                        { id: "plate", label: "4. Print Plate" },
+                      ] as const
+                    ).map((tab) => (
+                      <button
+                        key={tab.id}
+                        type="button"
+                        onClick={() => setViewMode(tab.id)}
+                        className={cn(
+                          "rounded px-2 py-1 font-semibold transition cursor-pointer",
+                          viewMode === tab.id
+                            ? "bg-eigenia-orange text-black"
+                            : "text-eigenia-muted hover:text-white"
+                        )}
+                      >
+                        {tab.label}
+                      </button>
+                    ))}
+                  </div>
                 </div>
 
                 <div className="flex items-center gap-1">
+                  <Button
+                    size="sm"
+                    variant="ghost"
+                    disabled={undoStack.length === 0}
+                    onClick={() => void handleUndo()}
+                    title="Undo (Cmd+Z)"
+                    className="h-6 px-1.5 text-slate-300 hover:text-white disabled:opacity-30 cursor-pointer"
+                  >
+                    <Undo2 className="h-3.5 w-3.5" />
+                  </Button>
+                  <Button
+                    size="sm"
+                    variant="ghost"
+                    disabled={redoStack.length === 0}
+                    onClick={() => void handleRedo()}
+                    title="Redo (Cmd+Shift+Z)"
+                    className="h-6 px-1.5 text-slate-300 hover:text-white disabled:opacity-30 cursor-pointer"
+                  >
+                    <Redo2 className="h-3.5 w-3.5" />
+                  </Button>
                   <Button
                     size="sm"
                     variant="ghost"
@@ -936,20 +1091,29 @@ export function MicrobitLabStudio(): React.JSX.Element {
                         {v}
                       </Button>
                     ))}
+                  <Button
+                    size="sm"
+                    variant="ghost"
+                    onClick={() => setRightOpen((v) => !v)}
+                    title={rightOpen ? "Collapse Right Co-Pilot Drawer" : "Expand Right Co-Pilot Drawer"}
+                    className="h-6 px-1.5 text-slate-300 hover:text-white cursor-pointer"
+                  >
+                    {rightOpen ? <PanelRightClose className="h-3.5 w-3.5" /> : <PanelRightOpen className="h-3.5 w-3.5" />}
+                  </Button>
                 </div>
               </div>
 
-              {/* Row 2: Material Render Mode (Solid / Translucent / Wireframe) & 3D Move/Rotate Gizmo */}
+              {/* Row 2: Render Style + Section-Cut Plane + Grid Snap */}
               {viewMode !== "schematic" && (
                 <div className="flex flex-wrap items-center justify-between gap-2 font-mono text-[10px]">
-                  <div className="flex items-center gap-1">
+                  <div className="flex flex-wrap items-center gap-1">
                     {(["solid", "translucent", "wireframe"] as const).map((m) => (
                       <button
                         key={m}
                         type="button"
                         onClick={() => setRenderMode(m)}
                         className={cn(
-                          "rounded border px-2 py-0.5 uppercase transition",
+                          "rounded border px-2 py-0.5 uppercase transition cursor-pointer",
                           renderMode === m
                             ? "border-eigenia-sky bg-eigenia-sky/20 text-eigenia-sky"
                             : "border-white/10 text-eigenia-muted hover:text-white"
@@ -962,7 +1126,7 @@ export function MicrobitLabStudio(): React.JSX.Element {
                       type="button"
                       onClick={() => setShowWires((w) => !w)}
                       className={cn(
-                        "rounded border px-2 py-0.5 uppercase transition",
+                        "rounded border px-2 py-0.5 uppercase transition cursor-pointer",
                         showWires
                           ? "border-emerald-500/50 bg-emerald-500/15 text-emerald-300"
                           : "border-white/10 text-eigenia-muted"
@@ -970,6 +1134,38 @@ export function MicrobitLabStudio(): React.JSX.Element {
                     >
                       Wires: {showWires ? "ON" : "OFF"}
                     </button>
+
+                    {/* 3D Section-Cut Plane Selector */}
+                    <span className="ml-1 flex items-center gap-1 text-eigenia-muted">
+                      <Scissors className="h-3 w-3 text-eigenia-sky" /> Cut:
+                    </span>
+                    {(["none", "x", "y", "z"] as const).map((ax) => (
+                      <button
+                        key={ax}
+                        type="button"
+                        onClick={() => setSectionAxis(ax)}
+                        className={cn(
+                          "rounded border px-1.5 py-0.5 uppercase transition cursor-pointer",
+                          sectionAxis === ax
+                            ? "border-eigenia-sky bg-eigenia-sky/20 text-eigenia-sky"
+                            : "border-white/10 text-eigenia-muted hover:text-white"
+                        )}
+                      >
+                        {ax === "none" ? "Off" : ax}
+                      </button>
+                    ))}
+                    {sectionAxis !== "none" && (
+                      <input
+                        type="range"
+                        min={sectionAxis === "z" ? 2 : -60}
+                        max={60}
+                        step={1}
+                        value={sectionPosMm}
+                        onChange={(e) => setSectionPosMm(Number(e.target.value))}
+                        className="w-20 accent-eigenia-sky"
+                        title={`Section plane at ${sectionPosMm} mm`}
+                      />
+                    )}
                   </div>
 
                   <div className="flex items-center gap-1">
@@ -1033,7 +1229,7 @@ export function MicrobitLabStudio(): React.JSX.Element {
                     if (found) void handleAttachAccessory(found);
                   }}
                   className={cn(
-                    "relative h-[420px] w-full bg-[#050914] transition-all",
+                    "relative h-[540px] w-full bg-[#050914] transition-all",
                     dragOverCanvas && "ring-2 ring-inset ring-cyan-400"
                   )}
                 >
@@ -1050,6 +1246,7 @@ export function MicrobitLabStudio(): React.JSX.Element {
                     showWires={showWires}
                     showEnclosure={
                       viewMode === "structure" ||
+                      viewMode === "plate" ||
                       Boolean(project.enclosure_config?.enabled) ||
                       (project.cad_document?.features?.length ?? 0) > 0
                     }
@@ -1059,7 +1256,10 @@ export function MicrobitLabStudio(): React.JSX.Element {
                     customShapes={project.custom_shapes || []}
                     cadPreviewGlbUrl={
                       (project.cad_document?.features?.length ?? 0) > 0
-                        ? getCadPreviewGlbUrl(project.id, cadRev)
+                        ? getCadPreviewGlbUrl(project.id, cadRev, {
+                            plate: viewMode === "plate",
+                            overhang: showOverhangHeatmap,
+                          })
                         : null
                     }
                     cadMaterial={
@@ -1068,6 +1268,13 @@ export function MicrobitLabStudio(): React.JSX.Element {
                     selectedCadFeature={
                       project.cad_document?.features?.find((f) => f.id === selectedCadFeatureId) || null
                     }
+                    sectionAxis={sectionAxis}
+                    sectionPosMm={sectionPosMm}
+                    printPlateMode={viewMode === "plate"}
+                    printerBedMm={
+                      cadPrinters.find((p) => p.id === project.cad_document?.printer_id)?.bed_mm || [256, 256, 256]
+                    }
+                    showOverhangHeatmap={showOverhangHeatmap}
                     liveSensors={liveSensors}
                     liveTiltEnabled={liveTilt}
                     ledIcon={simLedIcon}
@@ -1192,11 +1399,14 @@ export function MicrobitLabStudio(): React.JSX.Element {
               dfm={cadDfm}
               prototypeSummary={prototypeSummary}
               selectedFeatureId={selectedCadFeatureId}
+              showOverhangHeatmap={showOverhangHeatmap}
               busy={busy}
               onSelectFeature={(id) => setSelectedCadFeatureId(id)}
               onUpdateCadDoc={handleUpdateCadDoc}
+              onToggleOverhangHeatmap={() => setShowOverhangHeatmap((v) => !v)}
               onBuildProCase={() => void handleBuildProCase()}
               onImportMesh={(f, op) => void handleImportCadMesh(f, op)}
+              onAddPhotoFeature={(p) => void handleAddPhotoCadFeature(p)}
               onExportCad={(fmt) => void handleExportCad(fmt)}
               onExportPrototypeZip={() => void handleExportPrototypeZip()}
             />
@@ -1244,7 +1454,8 @@ export function MicrobitLabStudio(): React.JSX.Element {
           </Card>
         </div>
 
-        {/* RIGHT: Sticky Always-Visible AI Hardware Co-Pilot Chat & CLI | Code Studio */}
+        {/* RIGHT: Collapsible Sticky AI Hardware Co-Pilot Chat & CLI | Code Studio */}
+        {rightOpen && (
         <div className="xl:col-span-4 xl:sticky xl:top-3 xl:self-start">
           <Card className="flex h-[680px] xl:h-[calc(100vh-7rem)] flex-col overflow-hidden border-white/10 bg-slate-950/95 shadow-xl">
             <CardHeader className="shrink-0 space-y-2 border-b border-white/10 px-3.5 py-2.5">
@@ -1431,6 +1642,7 @@ export function MicrobitLabStudio(): React.JSX.Element {
             )}
           </Card>
         </div>
+        )}
       </div>
 
       {/* New Project Modal */}

@@ -41,11 +41,22 @@ interface CadStudioPanelProps {
   dfm: CadDfmReport | null;
   prototypeSummary?: PrototypeSummary | null;
   selectedFeatureId: string | null;
+  showOverhangHeatmap?: boolean;
   busy: string | null;
   onSelectFeature: (id: string | null) => void;
   onUpdateCadDoc: (next: CadDocument) => void;
+  onToggleOverhangHeatmap?: () => void;
   onBuildProCase: () => void;
   onImportMesh: (file: File, op: CadBooleanOp) => void;
+  onAddPhotoFeature?: (payload: {
+    name: string;
+    image_b64: string;
+    operation: CadBooleanOp;
+    width_mm: number;
+    length_mm: number;
+    height_mm: number;
+    invert: boolean;
+  }) => void;
   onExportCad: (fmt: "3mf" | "stl" | "glb") => void;
   onExportPrototypeZip?: () => void;
 }
@@ -57,18 +68,26 @@ export function CadStudioPanel({
   dfm,
   prototypeSummary = null,
   selectedFeatureId,
+  showOverhangHeatmap = false,
   busy,
   onSelectFeature,
   onUpdateCadDoc,
+  onToggleOverhangHeatmap,
   onBuildProCase,
   onImportMesh,
+  onAddPhotoFeature,
   onExportCad,
   onExportPrototypeZip,
 }: CadStudioPanelProps): React.JSX.Element {
   const [tab, setTab] = useState<"tree" | "material" | "io" | "pack">("tree");
   const [importOp, setImportOp] = useState<CadBooleanOp>("join");
+  const [photoOp, setPhotoOp] = useState<CadBooleanOp>("join");
+  const [photoName, setPhotoName] = useState("Custom Logo Relief");
+  const [photoW, setPhotoW] = useState(36);
+  const [photoH, setPhotoH] = useState(4);
   const [checkedSteps, setCheckedSteps] = useState<Record<string, boolean>>({});
   const fileRef = useRef<HTMLInputElement | null>(null);
+  const photoRef = useRef<HTMLInputElement | null>(null);
 
   const selectedFeature = cadDoc.features.find((f) => f.id === selectedFeatureId) || null;
   const activeMat = materials.find((m) => m.id === cadDoc.material_id) || materials[0];
@@ -267,6 +286,63 @@ export function CadStudioPanel({
             >
               <Scissors className="h-3 w-3" /> Cut Vents
             </Button>
+          </div>
+
+          {/* Split-Body Base+Lid & Overhang Heatmap Controls */}
+          <div className="flex flex-wrap items-center gap-2 rounded-md border border-white/10 bg-eigenia-shell px-2.5 py-1.5 font-mono text-[10px]">
+            <button
+              type="button"
+              onClick={() => onUpdateCadDoc({ ...cadDoc, split_lid_enabled: !cadDoc.split_lid_enabled })}
+              className={cn(
+                "rounded border px-2 py-0.5 font-semibold transition cursor-pointer",
+                cadDoc.split_lid_enabled
+                  ? "border-eigenia-sky bg-eigenia-sky/20 text-eigenia-sky"
+                  : "border-white/10 text-eigenia-muted hover:text-white"
+              )}
+            >
+              Split-Lid: {cadDoc.split_lid_enabled ? "ON" : "OFF"}
+            </button>
+            {cadDoc.split_lid_enabled && (
+              <>
+                <label className="flex items-center gap-1 text-eigenia-muted">
+                  <span>Split Z</span>
+                  <input
+                    type="number"
+                    step={1}
+                    value={cadDoc.split_z_mm ?? 22}
+                    onChange={(e) => onUpdateCadDoc({ ...cadDoc, split_z_mm: Number(e.target.value) || 20 })}
+                    className="h-5 w-12 rounded border border-white/15 bg-eigenia-obsidian px-1 text-[10px] text-white"
+                  />
+                  <span>mm</span>
+                </label>
+                <label className="flex items-center gap-1 text-eigenia-muted">
+                  <span>Explode</span>
+                  <input
+                    type="range"
+                    min={0}
+                    max={50}
+                    step={2}
+                    value={cadDoc.lid_explode_mm ?? 0}
+                    onChange={(e) => onUpdateCadDoc({ ...cadDoc, lid_explode_mm: Number(e.target.value) })}
+                    className="w-16 accent-eigenia-orange"
+                  />
+                </label>
+              </>
+            )}
+            {onToggleOverhangHeatmap && (
+              <button
+                type="button"
+                onClick={onToggleOverhangHeatmap}
+                className={cn(
+                  "rounded border px-2 py-0.5 font-semibold transition cursor-pointer",
+                  showOverhangHeatmap
+                    ? "border-red-500 bg-red-500/20 text-red-300"
+                    : "border-white/10 text-eigenia-muted hover:text-white"
+                )}
+              >
+                Overhang Heatmap: {showOverhangHeatmap ? "ON" : "OFF"}
+              </button>
+            )}
           </div>
 
           {/* Chronological Feature History List */}
@@ -690,6 +766,83 @@ export function CadStudioPanel({
               </Button>
             </div>
           </div>
+
+          {/* Photo -> 3D Emboss (JOIN) or Deboss (CUT) Feature */}
+          {onAddPhotoFeature && (
+            <div className="space-y-2 rounded-lg border border-white/10 bg-eigenia-shell p-3 sm:col-span-2">
+              <div className="flex items-center gap-1.5 font-mono text-[11px] font-bold text-white">
+                <Sparkles className="h-3.5 w-3.5 text-eigenia-orange" /> Photo → 3D Emboss (JOIN) / Deboss (CUT)
+              </div>
+              <div className="flex flex-wrap items-center gap-1.5">
+                <Input
+                  value={photoName}
+                  onChange={(e) => setPhotoName(e.target.value)}
+                  className="h-7 max-w-[160px] font-mono text-xs"
+                  placeholder="Logo name"
+                />
+                <select
+                  value={photoOp}
+                  onChange={(e) => setPhotoOp(e.target.value as CadBooleanOp)}
+                  className="h-7 rounded border border-white/15 bg-eigenia-obsidian px-2 font-mono text-[10px] text-white"
+                >
+                  <option value="join">Emboss (JOIN +)</option>
+                  <option value="cut">Deboss / Engrave (CUT −)</option>
+                </select>
+                <Input
+                  type="number"
+                  value={photoW}
+                  onChange={(e) => setPhotoW(Number(e.target.value) || 36)}
+                  className="h-7 w-14 font-mono text-xs"
+                  title="Width mm"
+                />
+                <span className="font-mono text-[10px] text-eigenia-muted">mm ×</span>
+                <Input
+                  type="number"
+                  value={photoH}
+                  onChange={(e) => setPhotoH(Number(e.target.value) || 4)}
+                  className="h-7 w-14 font-mono text-xs"
+                  title="Relief depth mm"
+                />
+                <span className="font-mono text-[10px] text-eigenia-muted">mm depth</span>
+                <input
+                  ref={photoRef}
+                  type="file"
+                  accept="image/*"
+                  className="hidden"
+                  onChange={(e) => {
+                    const f = e.target.files?.[0];
+                    if (!f) return;
+                    const reader = new FileReader();
+                    reader.onload = () => {
+                      const b64 = typeof reader.result === "string" ? reader.result : "";
+                      if (b64) {
+                        onAddPhotoFeature({
+                          name: photoName.trim() || f.name,
+                          image_b64: b64,
+                          operation: photoOp,
+                          width_mm: photoW,
+                          length_mm: photoW,
+                          height_mm: photoH,
+                          invert: false,
+                        });
+                      }
+                    };
+                    reader.readAsDataURL(f);
+                    e.target.value = "";
+                  }}
+                />
+                <Button
+                  size="sm"
+                  variant="sky"
+                  disabled={busy !== null}
+                  onClick={() => photoRef.current?.click()}
+                  className="h-7 font-mono text-[10px]"
+                >
+                  <Upload className="h-3 w-3" /> Upload Photo → 3D
+                </Button>
+              </div>
+            </div>
+          )}
         </div>
       )}
 

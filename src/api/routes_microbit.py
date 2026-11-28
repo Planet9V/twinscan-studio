@@ -448,8 +448,70 @@ async def evaluate_project_cad(request: Request, project_id: str) -> Dict[str, A
     return {"ok": True, "dfm": dfm}
 
 
+class PhotoCadFeatureRequest(BaseModel):
+    """Add a Photo-to-3D Emboss (JOIN) or Deboss (CUT) feature directly into the CSG Feature Tree."""
+
+    name: str = Field(default="Photo Relief", max_length=64)
+    image_b64: str = Field(..., min_length=16)
+    operation: str = Field(default="join", max_length=16)
+    width_mm: float = Field(default=36.0, ge=5.0, le=200.0)
+    length_mm: float = Field(default=36.0, ge=5.0, le=200.0)
+    height_mm: float = Field(default=4.0, ge=1.0, le=40.0)
+    invert: bool = Field(default=False)
+
+
+@router.post("/projects/{project_id}/cad/photo-feature")
+async def add_photo_cad_feature(
+    request: Request,
+    project_id: str,
+    payload: PhotoCadFeatureRequest,
+) -> Dict[str, Any]:
+    """Convert an uploaded picture into a JOIN (emboss) or CUT (deboss) CSG Feature Tree item."""
+    store = _get_store(request)
+    proj = store.get_project(project_id)
+    if proj is None:
+        raise HTTPException(status_code=404, detail="Hardware project not found.")
+    try:
+        img_bytes = base64.b64decode(payload.image_b64.split(",")[-1])
+        shp = create_photo_shape_spec(
+            img_bytes,
+            name=payload.name,
+            width_mm=payload.width_mm,
+            length_mm=payload.length_mm,
+            height_mm=payload.height_mm,
+            invert=payload.invert,
+        )
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail=f"Photo-to-3D feature failed: {exc}") from exc
+
+    doc = sanitize_cad_document(proj.get("cad_document"))
+    op = payload.operation.strip().lower()
+    if op not in {"join", "cut", "intersect"}:
+        op = "join"
+    feat = {
+        "id": f"ft_{uuid.uuid4().hex[:6]}",
+        "name": shp["name"],
+        "kind": "photo_relief",
+        "operation": op,
+        "enabled": True,
+        "size_mm": shp["size_mm"],
+        "position_mm": [0.0, 0.0, 2.0],
+        "rotation_deg": [0.0, 0.0, 0.0],
+        "heightmap_b64": shp.get("heightmap_b64"),
+    }
+    doc["features"].append(feat)
+    proj["cad_document"] = sanitize_cad_document(doc)
+    saved = store.save_project(proj)
+    return {"ok": True, "feature": feat, "project": saved}
+
+
 @router.get("/projects/{project_id}/cad/preview.glb")
-async def get_project_cad_preview_glb(request: Request, project_id: str) -> Response:
+async def get_project_cad_preview_glb(
+    request: Request,
+    project_id: str,
+    plate: bool = False,
+    overhang: bool = False,
+) -> Response:
     """Stream the exact manifold3d boolean-evaluated CAD solid as a Three.js-ready .GLB."""
     store = _get_store(request)
     proj = store.get_project(project_id)
@@ -462,6 +524,8 @@ async def get_project_cad_preview_glb(request: Request, project_id: str) -> Resp
         board_id=str(proj.get("board_id") or "microbit_v2"),
         fmt="glb",
         for_viewport_glb=True,
+        print_plate_mode=plate,
+        show_overhang_heatmap=overhang,
     )
     return Response(
         content=glb_bytes,
@@ -475,7 +539,12 @@ async def get_project_cad_preview_glb(request: Request, project_id: str) -> Resp
 
 
 @router.post("/projects/{project_id}/cad/export/{fmt}")
-async def export_project_cad_file(request: Request, project_id: str, fmt: str) -> Response:
+async def export_project_cad_file(
+    request: Request,
+    project_id: str,
+    fmt: str,
+    plate: bool = True,
+) -> Response:
     """Export the evaluated CSG solid as .3mf, .stl, or .glb (with optional shrinkage compensation)."""
     store = _get_store(request)
     proj = store.get_project(project_id)
@@ -491,6 +560,7 @@ async def export_project_cad_file(request: Request, project_id: str, fmt: str) -
         board_id=str(proj.get("board_id") or "microbit_v2"),
         fmt=clean_fmt,
         for_viewport_glb=False,
+        print_plate_mode=plate and bool(doc.get("split_lid_enabled")),
     )
     safe_name = "".join(c if c.isalnum() or c in "-_" else "_" for c in str(proj.get("name") or "cad_enclosure"))[:40]
     return Response(

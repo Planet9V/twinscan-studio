@@ -59,6 +59,9 @@ def default_cad_document() -> Dict[str, Any]:
         "nozzle_mm": 0.4,
         "infill_pct": 25,
         "apply_shrinkage": False,
+        "split_lid_enabled": False,
+        "split_z_mm": 22.0,
+        "lid_explode_mm": 0.0,
         "features": [],
     }
 
@@ -75,6 +78,9 @@ def sanitize_cad_document(raw: Optional[Dict[str, Any]]) -> Dict[str, Any]:
     doc["nozzle_mm"] = round(max(0.2, min(1.2, float(raw.get("nozzle_mm", 0.4)))), 2)
     doc["infill_pct"] = int(max(10, min(100, int(raw.get("infill_pct", 25)))))
     doc["apply_shrinkage"] = bool(raw.get("apply_shrinkage", False))
+    doc["split_lid_enabled"] = bool(raw.get("split_lid_enabled", False))
+    doc["split_z_mm"] = round(max(4.0, min(200.0, float(raw.get("split_z_mm", 22.0)))), 1)
+    doc["lid_explode_mm"] = round(max(0.0, min(80.0, float(raw.get("lid_explode_mm", 0.0)))), 1)
 
     clean_feats: List[Dict[str, Any]] = []
     for item in (raw.get("features") or [])[:MAX_FEATURES]:
@@ -531,35 +537,115 @@ def _export_3mf_bytes(mesh: trimesh.Trimesh, model_name: str = "Eigenia CAD Soli
     return buf.getvalue()
 
 
+def _split_manifold_into_base_and_lid(
+    solid: m3d.Manifold,
+    *,
+    split_z_mm: float,
+    print_plate_mode: bool = False,
+    lid_explode_mm: float = 0.0,
+) -> m3d.Manifold:
+    """Split a solid horizontally at ``split_z_mm`` into Base + Mating Lid (assembled or flat on Print Plate)."""
+    bbox = solid.bounding_box()
+    min_x, min_y, min_z, max_x, max_y, max_z = bbox
+    w = max(10.0, max_x - min_x)
+    l = max(10.0, max_y - min_y)
+    h = max(4.0, max_z - min_z)
+    cx = (min_x + max_x) * 0.5
+    cy = (min_y + max_y) * 0.5
+    sz = max(min_z + 2.0, min(max_z - 2.0, split_z_mm))
+
+    big = max(w, l, h) + 40.0
+    lower_clip = m3d.Manifold.cube([big, big, sz - min_z + 10.0], center=True).translate(
+        [cx, cy, min_z + (sz - min_z + 10.0) * 0.5 - 10.0]
+    )
+    upper_clip = m3d.Manifold.cube([big, big, max_z - sz + 10.0], center=True).translate(
+        [cx, cy, sz + (max_z - sz + 10.0) * 0.5]
+    )
+
+    base = solid ^ lower_clip
+    lid = solid ^ upper_clip
+    if lid.is_empty():
+        return base if not base.is_empty() else solid
+
+    if print_plate_mode:
+        # Flip lid upside-down so flat outer top rests on the 3D printer build plate (Z=0), shifted +X
+        lid_box = lid.bounding_box()
+        lid_h = lid_box[5] - lid_box[2]
+        lid_cx = (lid_box[0] + lid_box[3]) * 0.5
+        lid_cy = (lid_box[1] + lid_box[4]) * 0.5
+        lid_flipped = (
+            lid.translate([-lid_cx, -lid_cy, -lid_box[2]])
+            .rotate([180.0, 0.0, 0.0])
+            .translate([cx + w + 14.0, cy, lid_h])
+        )
+        return base + lid_flipped
+
+    if lid_explode_mm > 0.1:
+        lid = lid.translate([0.0, 0.0, lid_explode_mm])
+    return base + lid
+
+
 def export_cad_mesh(
     cad_doc: Dict[str, Any],
     *,
     board_id: str = "microbit_v2",
     fmt: str = "stl",
     for_viewport_glb: bool = False,
+    print_plate_mode: bool = False,
+    show_overhang_heatmap: bool = False,
+    lid_explode_override: Optional[float] = None,
 ) -> Tuple[bytes, Dict[str, Any]]:
     """Export the evaluated CSG CAD solid to ``.stl``, ``.3mf``, or ``.glb``.
 
-    When ``for_viewport_glb=True``, scales from mm to Three.js studio units (``0.1``)
-    and rotates from CAD Z-up to Three.js Y-up so it drops straight onto the ESD mat
-    with exact 1:1 hardware alignment!
+    Supports horizontal Split-Lid Base+Lid generation, flat 3D-printer Print Plate
+    orientation, and vertex/face-colored Overhang Heatmap visualization.
     """
     doc = sanitize_cad_document(cad_doc)
     mesh, dfm, _ = evaluate_cad_document(doc, board_id=board_id)
+
+    if doc.get("split_lid_enabled") and len(mesh.faces) > 0:
+        try:
+            mf = _trimesh_to_manifold(mesh)
+            explode = float(lid_explode_override) if lid_explode_override is not None else float(doc.get("lid_explode_mm", 0.0))
+            split_mf = _split_manifold_into_base_and_lid(
+                mf,
+                split_z_mm=float(doc.get("split_z_mm", 22.0)),
+                print_plate_mode=print_plate_mode,
+                lid_explode_mm=explode,
+            )
+            if not split_mf.is_empty():
+                mesh = _manifold_to_trimesh(split_mf)
+        except Exception as exc:
+            sys.stderr.write(f"[cad_kernel] Split-lid warning: {exc}\n")
 
     out_mesh = mesh.copy()
     if doc.get("apply_shrinkage") and not for_viewport_glb:
         out_mesh.apply_scale(float(dfm["shrinkage_scale"]))
 
     if for_viewport_glb:
+        mat_spec = get_material(doc["material_id"])
+        hex_c = str(mat_spec.get("color_hex") or "#38bdf8").lstrip("#")
+        rgb = [int(hex_c[i : i + 2], 16) for i in (0, 2, 4)]
+
+        # Optional Overhang Heatmap computed in CAD Z-up space BEFORE rotating to Y-up
+        face_colors = np.tile(np.array([rgb[0], rgb[1], rgb[2], 235], dtype=np.uint8), (len(out_mesh.faces), 1))
+        if show_overhang_heatmap and len(out_mesh.faces) > 0:
+            try:
+                max_ang_rad = math.radians(float(mat_spec["max_overhang_deg"]))
+                thresh_nz = -math.cos(max_ang_rad)
+                min_z = float(out_mesh.bounds[0][2])
+                normals = out_mesh.face_normals
+                centers_z = out_mesh.triangles_center[:, 2]
+                overhang_mask = (normals[:, 2] < thresh_nz) & (centers_z > min_z + 0.4)
+                face_colors[overhang_mask] = np.array([239, 68, 68, 255], dtype=np.uint8)
+            except Exception:
+                pass
+
         # CAD (X, Y, Z-up) in mm -> Three.js Studio (X, Y-up, -Z) in 10mm units
         mat_rot = trimesh.transformations.rotation_matrix(-math.pi * 0.5, [1, 0, 0])
         out_mesh.apply_transform(mat_rot)
         out_mesh.apply_scale(0.1)
-        mat_spec = get_material(doc["material_id"])
-        hex_c = str(mat_spec.get("color_hex") or "#38bdf8").lstrip("#")
-        rgb = [int(hex_c[i : i + 2], 16) for i in (0, 2, 4)]
-        out_mesh.visual.face_colors = np.array([rgb[0], rgb[1], rgb[2], 235], dtype=np.uint8)
+        out_mesh.visual.face_colors = face_colors
         return bytes(out_mesh.export(file_type="glb")), dfm
 
     f = fmt.lower().lstrip(".")

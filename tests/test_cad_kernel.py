@@ -147,3 +147,28 @@ def test_import_stl_mesh_and_cad_api_routes(tmp_path, monkeypatch) -> None:
     exp_res = client.post(f"/api/microbit/projects/{pid}/cad/export/3mf")
     assert exp_res.status_code == 200
     assert len(exp_res.content) > 500
+
+    # Split-Lid + Print Plate + Overhang Heatmap preview & Photo->3D CAD feature
+    doc = client.get("/api/microbit/projects").json()["projects"][0]["cad_document"]
+    doc["split_lid_enabled"] = True
+    doc["split_z_mm"] = 18.0
+    client.patch(f"/api/microbit/projects/{pid}", json={"cad_document": doc})
+
+    plate_glb = client.get(f"/api/microbit/projects/{pid}/cad/preview.glb?plate=true&overhang=true")
+    assert plate_glb.status_code == 200
+    assert plate_glb.content[:4] == b"glTF"
+
+    import base64
+    import cv2
+    import numpy as np
+
+    img = np.full((32, 32), 200, dtype=np.uint8)
+    ok, buf = cv2.imencode(".png", img)
+    assert ok
+    b64 = base64.b64encode(buf.tobytes()).decode("ascii")
+    photo_res = client.post(
+        f"/api/microbit/projects/{pid}/cad/photo-feature",
+        json={"name": "Emboss Crest", "image_b64": f"data:image/png;base64,{b64}", "operation": "join", "width_mm": 28, "length_mm": 28, "height_mm": 4},
+    )
+    assert photo_res.status_code == 200
+    assert photo_res.json()["feature"]["kind"] == "photo_relief"

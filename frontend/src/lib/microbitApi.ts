@@ -193,6 +193,9 @@ export interface CadDocument {
   nozzle_mm: number;
   infill_pct: number;
   apply_shrinkage: boolean;
+  split_lid_enabled?: boolean;
+  split_z_mm?: number;
+  lid_explode_mm?: number;
   features: CadFeature[];
 }
 
@@ -499,8 +502,34 @@ export async function importCadMeshFile(
   });
 }
 
-export function getCadPreviewGlbUrl(projectId: string, revision: number): string {
-  return `${API_URL}/api/microbit/projects/${encodeURIComponent(projectId)}/cad/preview.glb?rev=${revision}`;
+export function getCadPreviewGlbUrl(
+  projectId: string,
+  revision: number,
+  opts?: { plate?: boolean; overhang?: boolean }
+): string {
+  const q = new URLSearchParams({ rev: String(revision) });
+  if (opts?.plate) q.set("plate", "true");
+  if (opts?.overhang) q.set("overhang", "true");
+  return `${API_URL}/api/microbit/projects/${encodeURIComponent(projectId)}/cad/preview.glb?${q.toString()}`;
+}
+
+export async function addPhotoCadFeature(
+  projectId: string,
+  payload: {
+    name: string;
+    image_b64: string;
+    operation: CadBooleanOp;
+    width_mm: number;
+    length_mm: number;
+    height_mm: number;
+    invert?: boolean;
+  }
+): Promise<{ ok: boolean; feature: CadFeature; project: MicrobitProject }> {
+  return mbReq(`/api/microbit/projects/${encodeURIComponent(projectId)}/cad/photo-feature`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload),
+  });
 }
 
 export async function exportProjectCadFile(

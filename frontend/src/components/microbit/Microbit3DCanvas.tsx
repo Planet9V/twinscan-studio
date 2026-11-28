@@ -12,6 +12,7 @@ import { UnrealBloomPass } from "three/examples/jsm/postprocessing/UnrealBloomPa
 import { OutputPass } from "three/examples/jsm/postprocessing/OutputPass.js";
 import { SMAAPass } from "three/examples/jsm/postprocessing/SMAAPass.js";
 import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
+import { ViewHelper } from "three/examples/jsm/helpers/ViewHelper.js";
 import {
   buildPbrAccessory,
   buildPbrControllerBoard,
@@ -56,6 +57,11 @@ interface Microbit3DCanvasProps {
   cadPreviewGlbUrl?: string | null;
   cadMaterial?: PrintMaterialSpec | null;
   selectedCadFeature?: CadFeature | null;
+  sectionAxis?: "none" | "x" | "y" | "z";
+  sectionPosMm?: number;
+  printPlateMode?: boolean;
+  printerBedMm?: [number, number, number];
+  showOverhangHeatmap?: boolean;
   liveSensors: MicrobitLiveSensors | null;
   liveTiltEnabled: boolean;
   ledIcon: string;
@@ -165,6 +171,11 @@ export const Microbit3DCanvas = React.forwardRef<Microbit3DHandle, Microbit3DCan
       cadPreviewGlbUrl = null,
       cadMaterial = null,
       selectedCadFeature = null,
+      sectionAxis = "none",
+      sectionPosMm = 0,
+      printPlateMode = false,
+      printerBedMm = [256, 256, 256],
+      showOverhangHeatmap = false,
       liveSensors,
       liveTiltEnabled,
       ledIcon,
@@ -201,6 +212,9 @@ export const Microbit3DCanvas = React.forwardRef<Microbit3DHandle, Microbit3DCan
     const cadSolidGroupRef = useRef<THREE.Group | null>(null);
     const cadGhostGroupRef = useRef<THREE.Group | null>(null);
     const cadEdgesGroupRef = useRef<THREE.Group | null>(null);
+    const printPlateGroupRef = useRef<THREE.Group | null>(null);
+    const clippingPlaneRef = useRef<THREE.Plane>(new THREE.Plane(new THREE.Vector3(0, -1, 0), 999));
+    const rendererRef = useRef<THREE.WebGLRenderer | null>(null);
     const attachmentObjByIdRef = useRef<Map<string, THREE.Group>>(new Map());
     const servoHornsRef = useRef<THREE.Group[]>([]);
     const neopixelMatsRef = useRef<THREE.MeshStandardMaterial[]>([]);
@@ -305,8 +319,13 @@ export const Microbit3DCanvas = React.forwardRef<Microbit3DHandle, Microbit3DCan
       renderer.outputColorSpace = THREE.SRGBColorSpace;
       renderer.shadowMap.enabled = true;
       renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+      renderer.localClippingEnabled = true;
+      renderer.autoClear = false;
+      rendererRef.current = renderer;
       container.innerHTML = "";
       container.appendChild(renderer.domElement);
+
+      const viewHelper = new ViewHelper(camera, renderer.domElement);
 
       // Studio Softbox IBL Reflections (subtle, disabled completely in wireframe mode)
       const pmrem = new THREE.PMREMGenerator(renderer);
@@ -448,6 +467,10 @@ export const Microbit3DCanvas = React.forwardRef<Microbit3DHandle, Microbit3DCan
       const cadEdgesGroup = new THREE.Group();
       cadEdgesGroupRef.current = cadEdgesGroup;
       scene.add(cadEdgesGroup);
+
+      const printPlateGroup = new THREE.Group();
+      printPlateGroupRef.current = printPlateGroup;
+      scene.add(printPlateGroup);
 
       // --- DIRECT CAD WORKBENCH PLANE DRAG + MAGNETIC SNAP + SMART ALIGNMENT GUIDES ---
       const raycaster = new THREE.Raycaster();
@@ -676,7 +699,9 @@ export const Microbit3DCanvas = React.forwardRef<Microbit3DHandle, Microbit3DCan
         }
 
         controls.update();
+        renderer.clear();
         composer.render();
+        viewHelper.render(renderer);
       };
       animate();
 
@@ -686,6 +711,7 @@ export const Microbit3DCanvas = React.forwardRef<Microbit3DHandle, Microbit3DCan
         dom.removeEventListener("pointerdown", onPointerDown);
         window.removeEventListener("pointermove", onPointerMove);
         window.removeEventListener("pointerup", onPointerUp);
+        viewHelper.dispose();
         controls.dispose();
         pmrem.dispose();
         envTex.dispose();
@@ -944,12 +970,15 @@ export const Microbit3DCanvas = React.forwardRef<Microbit3DHandle, Microbit3DCan
       const mat = cadMaterial;
       const isTrans = renderMode === "translucent" || (mat?.transmission ?? 0) > 0.1;
       const pbrMat = new THREE.MeshPhysicalMaterial({
-        color: new THREE.Color(mat?.color_hex || "#38bdf8"),
+        color: showOverhangHeatmap ? new THREE.Color("#ffffff") : new THREE.Color(mat?.color_hex || "#38bdf8"),
+        vertexColors: showOverhangHeatmap,
         roughness: mat?.roughness ?? 0.35,
         metalness: mat?.metalness ?? 0.05,
         clearcoat: mat?.clearcoat ?? 0.3,
         transparent: isTrans,
         opacity: renderMode === "translucent" ? 0.38 : (mat?.transmission ?? 0) > 0.1 ? 0.72 : 0.96,
+        clippingPlanes: sectionAxis !== "none" ? [clippingPlaneRef.current] : [],
+        side: THREE.DoubleSide,
       });
 
       loader.load(
@@ -992,7 +1021,63 @@ export const Microbit3DCanvas = React.forwardRef<Microbit3DHandle, Microbit3DCan
       return () => {
         cancelled = true;
       };
-    }, [cadPreviewGlbUrl, cadMaterial, showEnclosure, renderMode]);
+    }, [cadPreviewGlbUrl, cadMaterial, showEnclosure, renderMode, showOverhangHeatmap, sectionAxis]);
+
+    // Update live 3D Section-Cut Clipping Plane (X / Y / Z)
+    useEffect(() => {
+      const plane = clippingPlaneRef.current;
+      const offset = sectionPosMm / 10;
+      if (sectionAxis === "x") plane.set(new THREE.Vector3(-1, 0, 0), offset);
+      else if (sectionAxis === "y") plane.set(new THREE.Vector3(0, 0, 1), offset);
+      else if (sectionAxis === "z") plane.set(new THREE.Vector3(0, -1, 0), Math.max(0.1, offset));
+      else plane.set(new THREE.Vector3(0, -1, 0), 999);
+
+      cadSolidGroupRef.current?.traverse((obj) => {
+        if (obj instanceof THREE.Mesh && obj.material instanceof THREE.Material) {
+          obj.material.clippingPlanes = sectionAxis !== "none" ? [plane] : [];
+          obj.material.needsUpdate = true;
+        }
+      });
+    }, [sectionAxis, sectionPosMm]);
+
+    // Print Plate Mode: render real printer build bed & hide electronics board/wires
+    useEffect(() => {
+      const pp = printPlateGroupRef.current;
+      if (!pp) return;
+      pp.clear();
+
+      if (boardGroupRef.current) boardGroupRef.current.visible = !printPlateMode;
+      if (attachmentsGroupRef.current) attachmentsGroupRef.current.visible = !printPlateMode;
+      if (wiresGroupRef.current) wiresGroupRef.current.visible = !printPlateMode;
+
+      if (printPlateMode) {
+        const bw = (printerBedMm[0] || 256) / 10;
+        const bl = (printerBedMm[1] || 256) / 10;
+        const bh = (printerBedMm[2] || 256) / 10;
+
+        // Textured golden-amber PEI print bed sheet
+        const plate = new THREE.Mesh(
+          new THREE.BoxGeometry(bw, 0.08, bl),
+          new THREE.MeshStandardMaterial({ color: 0x1e293b, roughness: 0.85, metalness: 0.25 })
+        );
+        plate.position.set(0, -0.04, 0);
+        plate.receiveShadow = true;
+
+        const border = new THREE.LineSegments(
+          new THREE.EdgesGeometry(new THREE.BoxGeometry(bw, 0.08, bl)),
+          new THREE.LineBasicMaterial({ color: 0xe05a10 })
+        );
+        border.position.set(0, 0.01, 0);
+
+        const volCage = new THREE.LineSegments(
+          new THREE.EdgesGeometry(new THREE.BoxGeometry(bw, bh, bl)),
+          new THREE.LineBasicMaterial({ color: 0x38bdf8, transparent: true, opacity: 0.18 })
+        );
+        volCage.position.set(0, bh * 0.5, 0);
+
+        pp.add(plate, border, volCage);
+      }
+    }, [printPlateMode, printerBedMm]);
 
     // Render translucent red/orange ghost cutter tool when editing a CUT/INTERSECT CAD feature
     useEffect(() => {

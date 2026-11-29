@@ -130,6 +130,7 @@ class CopilotChatRequest(BaseModel):
 
     message: str = Field(..., min_length=1, max_length=1500)
     canvas_context: Optional[Dict[str, Any]] = Field(default=None)
+    lease_id: Optional[str] = Field(default=None, max_length=64)
 
 
 class DeployCodeRequest(BaseModel):
@@ -227,6 +228,7 @@ async def chat_with_microbit_copilot(
     payload: CopilotChatRequest,
 ) -> Dict[str, Any]:
     """Chat with the AI Hardware Co-Pilot to wire 3D parts, update simulator rules, and write MicroPython."""
+    from src.api.routes_policy import get_knowledge_store, get_policy_gate
     from src.microbit.ai_copilot import run_microbit_copilot_turn
 
     store = _get_store(request)
@@ -239,6 +241,16 @@ async def chat_with_microbit_copilot(
     raw_settings = (repo.get_settings_raw() if (repo is not None and hasattr(repo, "get_settings_raw")) else {}) or {}
     or_key = str(raw_settings.get("openrouter_api_key") or "").strip() or None
     or_model = str(raw_settings.get("openrouter_model") or "google/gemini-2.5-flash").strip()
+    policy_gate = get_policy_gate(request)
+    rag_context = (
+        get_knowledge_store(request).retrieve_context(
+            payload.message,
+            board_id=str(proj.get("board_id") or "microbit_v2"),
+            top_k=5,
+        )
+        if not payload.message.strip().startswith("/")
+        else []
+    )
 
     res = await run_microbit_copilot_turn(
         project=proj,
@@ -246,6 +258,9 @@ async def chat_with_microbit_copilot(
         openrouter_api_key=or_key,
         openrouter_model=or_model,
         canvas_context=payload.canvas_context,
+        policy_gate=policy_gate,
+        lease_id=payload.lease_id,
+        rag_context=rag_context,
     )
     proj["attachments"] = res["attachments"]
     proj["sim_rules"] = res["sim_rules"]
@@ -267,6 +282,8 @@ async def chat_with_microbit_copilot(
         "assistant_reply": res["assistant_reply"],
         "provider": res.get("provider"),
         "client_action": res.get("client_action"),
+        "tool_trace": res.get("tool_trace") or [],
+        "pending_approvals": res.get("pending_approvals") or [],
         "project": saved,
     }
 
@@ -719,6 +736,69 @@ async def remove_custom_catalog_component(part_id: str) -> Dict[str, Any]:
     if not removed:
         raise HTTPException(status_code=404, detail="Custom component not found or is a built-in catalog item.")
     return {"ok": True, "removed": part_id, "accessories": MICROBIT_ACCESSORIES}
+
+
+class VisualReviewRequest(BaseModel):
+    """Request an AI visual + DFM + ERC review of the current 3D workbench canvas."""
+
+    canvas_image_b64: Optional[str] = Field(default=None)
+
+
+class DatasheetExtractRequest(BaseModel):
+    """Create a custom part from pasted/uploaded datasheet text or image."""
+
+    filename: str = Field(default="sensor_datasheet.txt", max_length=120)
+    raw_text: str = Field(default="", max_length=12000)
+    image_b64: Optional[str] = Field(default=None)
+
+
+@router.post("/projects/{project_id}/copilot/visual-review")
+async def run_project_visual_review(
+    request: Request,
+    project_id: str,
+    payload: VisualReviewRequest,
+) -> Dict[str, Any]:
+    """Run multimodal OpenRouter Vision + deterministic CAD/ERC review on the active project."""
+    from src.microbit.multimodal_critic import run_visual_layout_critic
+
+    store = _get_store(request)
+    proj = store.get_project(project_id)
+    if proj is None:
+        raise HTTPException(status_code=404, detail="Hardware project not found.")
+    runtime = getattr(request.app.state, "runtime", None)
+    repo = getattr(request.app.state, "twin_repo", None) or getattr(runtime, "repo", None)
+    raw_settings = (repo.get_settings_raw() if (repo is not None and hasattr(repo, "get_settings_raw")) else {}) or {}
+    or_key = str(raw_settings.get("openrouter_api_key") or "").strip() or None
+    or_model = str(raw_settings.get("openrouter_model") or "google/gemini-2.5-flash").strip()
+    return await run_visual_layout_critic(
+        proj,
+        payload.canvas_image_b64,
+        openrouter_api_key=or_key,
+        openrouter_model=or_model,
+    )
+
+
+@router.post("/catalog/from-datasheet")
+async def create_component_from_datasheet(
+    request: Request,
+    payload: DatasheetExtractRequest,
+) -> Dict[str, Any]:
+    """Extract specs from a sensor datasheet (text/image), register custom part, and generate driver."""
+    from src.microbit.multimodal_critic import extract_component_from_datasheet
+
+    runtime = getattr(request.app.state, "runtime", None)
+    repo = getattr(request.app.state, "twin_repo", None) or getattr(runtime, "repo", None)
+    raw_settings = (repo.get_settings_raw() if (repo is not None and hasattr(repo, "get_settings_raw")) else {}) or {}
+    or_key = str(raw_settings.get("openrouter_api_key") or "").strip() or None
+    or_model = str(raw_settings.get("openrouter_model") or "google/gemini-2.5-flash").strip()
+    res = await extract_component_from_datasheet(
+        filename=payload.filename,
+        raw_text=payload.raw_text,
+        image_b64=payload.image_b64,
+        openrouter_api_key=or_key,
+        openrouter_model=or_model,
+    )
+    return {**res, "accessories": MICROBIT_ACCESSORIES}
 
 
 @router.post("/validate-connection")

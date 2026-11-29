@@ -22,6 +22,7 @@ from src.api.routes_flasher import router as flasher_router
 from src.api.routes_room_studio import router as room_studio_router
 from src.api.routes_slam import router as slam_router
 from src.api.routes_microbit import router as microbit_router
+from src.api.routes_policy import router as policy_router
 from src.api.routes_robots import router as robots_router
 from src.api.routes_twin import router as twin_router
 from src.api.routes_vision import router as vision_router
@@ -29,6 +30,12 @@ from src.api.routes_voice import router as voice_router
 from src.api.routes_wiki import router as wiki_router
 from src.api.state import TwinScanRuntimeState
 from src.app.config import Settings, get_settings
+from src.data.knowledge_pipeline import (
+    InMemoryKnowledgeStore,
+    KnowledgePipelineProtocol,
+    PostgresKnowledgeStore,
+)
+from src.db.audit_store import AuditStoreProtocol, InMemoryAuditStore, PostgresAuditStore
 from src.db.repository import TwinRepositoryProtocol
 from src.db.robot_ai_store import (
     InMemoryRobotAiStore,
@@ -75,6 +82,34 @@ def _init_robot_ai_store(settings: Settings) -> RobotAiStoreProtocol:
     mem_store = InMemoryRobotAiStore()
     mem_store.initialize()
     return mem_store
+
+
+def _init_audit_store(settings: Settings) -> AuditStoreProtocol:
+    """Initialize PostgresAuditStore when DATABASE_URL is reachable, else InMemoryAuditStore."""
+    if settings.database_url:
+        try:
+            pg_audit = PostgresAuditStore(database_url=settings.database_url)
+            pg_audit.initialize()
+            return pg_audit
+        except Exception as exc:
+            sys.stderr.write(f"[audit_store] PostgreSQL unavailable, falling back to InMemoryAuditStore: {exc}\n")
+    mem_audit = InMemoryAuditStore()
+    mem_audit.initialize()
+    return mem_audit
+
+
+def _init_knowledge_store(settings: Settings) -> KnowledgePipelineProtocol:
+    """Initialize PostgresKnowledgeStore when DATABASE_URL is reachable, else InMemoryKnowledgeStore."""
+    if settings.database_url:
+        try:
+            pg_kn = PostgresKnowledgeStore(database_url=settings.database_url)
+            pg_kn.initialize()
+            return pg_kn
+        except Exception as exc:
+            sys.stderr.write(f"[knowledge_pipeline] PostgreSQL unavailable, falling back to InMemoryKnowledgeStore: {exc}\n")
+    mem_kn = InMemoryKnowledgeStore()
+    mem_kn.initialize()
+    return mem_kn
 
 
 async def _probe_tcp_port(ip: str, port: int, timeout_s: float = 1.5) -> bool:
@@ -154,6 +189,11 @@ def create_app(
     active_ai_store = robot_ai_store or _init_robot_ai_store(cfg)
     if robot_ai_store is not None:
         active_ai_store.initialize()
+    active_audit_store = _init_audit_store(cfg)
+    active_knowledge_store = _init_knowledge_store(cfg)
+    from src.security.policy_gate import PolicyGate
+
+    policy_gate = PolicyGate(active_audit_store)
 
     models_dir = os.environ.get("TWINSCAN_MODELS_DIR", "./data/models")
     ai_vision_engine = RobotAiVisionEngine(ai_store=active_ai_store, models_dir=models_dir)
@@ -237,16 +277,21 @@ def create_app(
             await app.state.runtime.shutdown()
             app.state.robot_store.close()
             app.state.robot_ai_store.close()
+            app.state.audit_store.close()
+            app.state.knowledge_store.close()
 
     app = FastAPI(
         title="Eigenia TwinScan API",
-        version="2.3.0",
+        version="2.4.0",
         description="Exemplar LD19 LiDAR, OpenRouter Vision & Direct Research, PostgreSQL 18 pgvector/Storage & Neo4j G_CPDT Studio",
         lifespan=lifespan,
     )
     app.state.runtime = runtime
     app.state.robot_store = active_robot_store
     app.state.robot_ai_store = active_ai_store
+    app.state.audit_store = active_audit_store
+    app.state.knowledge_store = active_knowledge_store
+    app.state.policy_gate = policy_gate
     app.state.ai_vision_engine = ai_vision_engine
     overwatch_manager.attach_repository(runtime.repo)
     app.state.overwatch_manager = overwatch_manager
@@ -285,6 +330,7 @@ def create_app(
     app.include_router(room_studio_router)
     app.include_router(slam_router)
     app.include_router(microbit_router)
+    app.include_router(policy_router)
 
     @app.get("/health", tags=["system"])
     async def health() -> dict[str, Any]:

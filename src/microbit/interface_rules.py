@@ -146,9 +146,9 @@ def evaluate_interface_connection(
     reasons: List[str] = []
     warnings: List[str] = []
 
-    # 1. Power Rail Guard: Never allow data/signal ports to be wired to 3V/5V/GND
+    # 1. Power Rail Guard: Never allow data/signal ports to be wired to 3V/5V/GND (power modules excluded)
     is_power_pin = pin_id in _POWER_PIN_IDS or str(pin_spec.get("pad_type") or "").lower() in _POWER_PIN_TYPES
-    if role in {"signal", "secondary"} and is_power_pin:
+    if acc.get("category") != "power" and role in {"signal", "secondary"} and is_power_pin:
         return {
             "decision": "deny",
             "allowed": False,
@@ -181,9 +181,9 @@ def evaluate_interface_connection(
                 "auto_secondary_pin": None,
             }
 
-    # 3. I2C Protocol & Address Sharing Check
+    # 3. I2C Protocol & Address Sharing Check (skip if connected via USB host port for dual USB/I2C modules)
     auto_secondary: Optional[str] = None
-    if "i2c" in proto:
+    if "i2c" in proto and not ("usb" in proto and _pin_has_cap(pin_spec, "usb")):
         if not _pin_has_cap(pin_spec, "i2c"):
             return {
                 "decision": "deny",

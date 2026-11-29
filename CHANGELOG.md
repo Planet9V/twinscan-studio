@@ -4,6 +4,28 @@ All notable changes to **Eigenia // TwinScan Studio** are documented in this fil
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [2.4.0] - 2026-11-29
+
+### Added
+- **Pillar 1 — Unified AI `TwinScanToolRegistry` (`src/ai/tool_registry.py`):**
+  - 12 Hardware/CAD OpenRouter tools plus metadata bridges for all 16 `ROBOT_TOOL_SPECS`.
+  - Upgraded `src/microbit/ai_copilot.py` with a bounded 6-step tool-calling loop, 6-turn rolling `chat_history`, live `position_mm`/`rotation_deg` preservation, and CAD/power/collision/RAG context injection.
+- **Pillar 2 — `PolicyGate` Airlock, JIT Leases & Hash-Chained `AuditStore`:**
+  - Added `src/security/policy_gate.py` (`read` | `mutate_sim` | `privileged_hw`, verdicts `permit` | `warn` | `step_up` | `deny`, E-STOP override, ERC validation, `wrap_untrusted_text` prompt-injection firewall).
+  - Added `src/db/audit_store.py` (`InMemoryAuditStore` and `PostgresAuditStore` with monthly range-partitioned `studio_audit_events`, Postgres RLS, `prev_hash`/`event_hash` SHA-256 chain, and `pam_jit_leases`).
+  - Mounted `/api/policy/{tools,leases,audit,audit/verify}` in `src/api/routes_policy.py` and wired `tool_trace`/`pending_approvals` on `POST /api/microbit/projects/{id}/chat`.
+- **Pillar 3 — Shared Copilot UI, Multimodal Vision Critic & Datasheet-to-Part:**
+  - Added `src/microbit/multimodal_critic.py` (`POST /api/microbit/projects/{id}/copilot/visual-review`) and `POST /api/microbit/catalog/from-datasheet`.
+  - Added `frontend/src/lib/policyApi.ts`, `frontend/src/hooks/useCopilotAgent.ts`, and shared UI components (`AgentTraceCard`, `StepUpApprovalModal`, `ProactiveFixBanner`, `StudioFlowShell`) integrated into `MicrobitLabStudio.tsx`, `TopologyFlowCanvas.tsx`, and `ComponentToolbar.tsx`.
+- **Pillar 4 — Hybrid `pgvector` + Neo4j RAG & Eval Harness:**
+  - Added `src/data/knowledge_pipeline.py` (Bronze->Silver->Gold pipeline, `InMemoryKnowledgeStore`, `PostgresKnowledgeStore` HNSW `vector(64)` + RLS, `sync_compatibility_graph`) and `/api/policy/knowledge/{search,reindex}`.
+  - Added `tests/eval_twinscan_pillars.py` (30 tests covering 40 golden and red-team security/ERC/CAD/RAG scenarios).
+
+### Fixed
+- Preserved `rotation_deg` on oriented components in `check_cad_collisions` and `auto_clear_cad_collisions` pockets (`src/microbit/cad_kernel.py`).
+- Permitted `power` category modules on power rails (`3V`/`5V`) and dual USB/I2C modules on `USB_AI`/`USB0` in `src/microbit/interface_rules.py`.
+- Safe `default_nozzle_mm` lookup in printer profile indexing (`src/data/knowledge_pipeline.py`).
+
 ## [2.3.0] - 2026-11-28
 
 ### Added

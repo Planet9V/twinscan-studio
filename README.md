@@ -4,14 +4,14 @@
 
 **One local Docker workspace to drive real robots, scan rooms into exportable 3D models, and prototype Raspberry Pi hardware without cloud lock-in.**
 
-[![Version 2.3.0](https://img.shields.io/badge/version-2.3.0-E05A10?style=flat-square)](CHANGELOG.md)
+[![Version 2.4.0](https://img.shields.io/badge/version-2.4.0-E05A10?style=flat-square)](CHANGELOG.md)
 [![Python 3.13](https://img.shields.io/badge/Python-3.13-3776AB?style=flat-square&logo=python&logoColor=white)](requirements.txt)
 [![Next.js 16](https://img.shields.io/badge/Next.js-16.4-000000?style=flat-square&logo=nextdotjs&logoColor=white)](frontend/package.json)
 [![ROS 2 Humble](https://img.shields.io/badge/ROS%202-Humble%20%2B%20Noetic-E05A10?style=flat-square&logo=ros&logoColor=white)](src/robot/ros_profiles.py)
 [![Three.js & Babylon.js](https://img.shields.io/badge/3D%20Engines-Three.js%20%2B%20Babylon.js-38BDF8?style=flat-square)](frontend/src/components/twin3d)
 [![PostgreSQL 18 + pgvector](https://img.shields.io/badge/PostgreSQL-18%20%2B%20pgvector-336791?style=flat-square&logo=postgresql&logoColor=white)](docker-compose.yml)
 [![Neo4j 5](https://img.shields.io/badge/Neo4j-5%20Graph-008CC1?style=flat-square&logo=neo4j&logoColor=white)](src/graph/neo4j_store.py)
-[![Tests](https://img.shields.io/badge/pytest-255%20passing-10B981?style=flat-square)](tests)
+[![Tests](https://img.shields.io/badge/pytest-263%20%2B%2030%20eval%20passing-10B981?style=flat-square)](tests)
 [![License: Apache 2.0](https://img.shields.io/badge/License-Apache%202.0-blue?style=flat-square)](LICENSE)
 
 [Quick Start](#quick-start-3-commands) · [Live Screenshots](#inside-the-studio) · [Flagship PuppyPi Pro Example](#flagship-example-hiwonder-puppypi-pro) · [Architecture](#system-architecture) · [Full Wiki (`docs/wiki/`)](docs/wiki/README.md) · [Early Bird Founders](#early-bird-maker-founders-50-spots)
@@ -45,9 +45,17 @@ Every capability below was built and tested against a real **Hiwonder PuppyPi Pr
 | **Live LD19 LiDAR Rate** | `5.0–6.9 Hz`, single-instance deduplicated (`0` timeouts) | `src/robot/ssh_manager.py` |
 | **Battery & RTH Telemetry** | Live 2S LiPo voltage (`8.30 V` / `95%`), auto-RTH at `7.10 V` | `src/robot/explorer_engine.py` |
 | **Cloud Dependency** | `0` required cloud accounts for video, voice, or LiDAR | `src/devices/local_camera_bridge.py` |
-| **Automated Verification** | `255` passing `pytest` tests (`0` failures), `18` Next.js 16 routes | `tests/` + `frontend/` |
+| **Automated Verification** | `263` unit/API + `30` AI/security eval tests (`0` failures), `18` Next.js 16 routes | `tests/` + `frontend/` |
 
 ---
+
+## What's New in `v2.4.0`
+
+- **4 Reusable AI & Security Pillars (Architecture Upgrade Across Backend & Studio UI):**
+  - **Pillar 1 — Unified `TwinScanToolRegistry` (`src/ai/tool_registry.py`):** Exposes 12 typed Hardware/CAD OpenRouter function-calling tools alongside metadata bridges for all 16 `ROBOT_TOOL_SPECS`, eliminating single-turn JSON regex brittleness with a bounded 6-step tool-calling loop, rolling 6-turn chat memory, and full live canvas/CAD/ERC/RAG grounding (`src/microbit/ai_copilot.py`).
+  - **Pillar 2 — `PolicyGate` Airlock, JIT Leases & Hash-Chained `AuditStore` (`src/security/policy_gate.py`, `src/db/audit_store.py`, `src/api/routes_policy.py`):** Every tool call (chat or CLI), JIT lease, and AI verdict passes through centralized `read` / `mutate_sim` / `privileged_hw` risk classification (`permit` | `warn` | `step_up` | `deny`), E-STOP & ERC checks, `<untrusted_*>` prompt-injection wrappers, and a tamper-evident SHA-256 hash-chained `AuditStore` (monthly range-partitioned + Postgres RLS) exposed at `/api/policy/{tools,leases,audit,audit/verify}`.
+  - **Pillar 3 — Shared UI Primitives, Multimodal Vision Critic & Datasheet-to-Part:** Added reusable React flow/copilot primitives (`useCopilotAgent`, `AgentTraceCard`, `StepUpApprovalModal`, `ProactiveFixBanner`, `StudioFlowShell`), one-click **AI Visual Review** of Three.js viewport captures (`POST /api/microbit/projects/{id}/copilot/visual-review` via `src/microbit/multimodal_critic.py`), and sandboxed **Datasheet-to-Part** extraction (`POST /api/microbit/catalog/from-datasheet`).
+  - **Pillar 4 — Hybrid `pgvector` + Neo4j RAG & 40-Scenario Eval Harness (`src/data/knowledge_pipeline.py`, `tests/eval_twinscan_pillars.py`):** Bronze->Silver->Gold knowledge pipeline indexing boards, 26+ hardware modules, 7 3D-print filament materials, and printer profiles with `GET /api/policy/knowledge/search`, `POST /api/policy/knowledge/reindex`, and Neo4j 5 compatibility graph sync (`sync_compatibility_graph`), verified by a 30-test (40-scenario) golden + red-team evaluation harness.
 
 ## What's New in `v2.3.0`
 

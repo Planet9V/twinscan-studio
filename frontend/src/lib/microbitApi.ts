@@ -663,6 +663,41 @@ export async function runMicrobitSelfTest(): Promise<{ ok: boolean; sensors: Mic
   return mbReq("/api/microbit/hardware/self-test", { method: "POST" });
 }
 
+export interface CopilotToolStep {
+  tool: string;
+  decision: "permit" | "warn" | "step_up" | "deny";
+  risk_tier: "read" | "mutate_sim" | "privileged_hw";
+  summary: string;
+  duration_ms: number;
+  ok?: boolean;
+}
+
+export interface PendingApprovalRequest {
+  tool: string;
+  risk_tier: "privileged_hw";
+  scope: string;
+  ttl_seconds: number;
+  resource_id?: string | null;
+  reason: string;
+}
+
+export interface VisualCriticFinding {
+  id: string;
+  severity: "fault" | "amber" | "sky";
+  title: string;
+  detail: string;
+  fix_action: string;
+  fix_label: string;
+}
+
+export interface VisualCriticReport {
+  ok: boolean;
+  score_10: number;
+  summary: string;
+  findings: VisualCriticFinding[];
+  provider: string;
+}
+
 export async function chatWithMicrobitCopilot(
   projectId: string,
   message: string,
@@ -670,18 +705,57 @@ export async function chatWithMicrobitCopilot(
     view_mode?: string;
     render_mode?: string;
     selected_attachment_id?: string | null;
-  }
+  },
+  leaseId?: string | null
 ): Promise<{
   ok: boolean;
   assistant_reply: string;
   provider?: string;
   client_action?: "export_stl" | "deploy" | "refresh_cad" | "download_pack" | null;
+  tool_trace?: CopilotToolStep[];
+  pending_approvals?: PendingApprovalRequest[];
   project: MicrobitProject;
 }> {
   return mbReq(`/api/microbit/projects/${encodeURIComponent(projectId)}/chat`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ message, canvas_context: canvasContext }),
+    body: JSON.stringify({
+      message,
+      canvas_context: canvasContext,
+      lease_id: leaseId || undefined,
+    }),
+  });
+}
+
+export async function runProjectVisualReview(
+  projectId: string,
+  canvasImageB64?: string | null
+): Promise<VisualCriticReport> {
+  return mbReq<VisualCriticReport>(
+    `/api/microbit/projects/${encodeURIComponent(projectId)}/copilot/visual-review`,
+    {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ canvas_image_b64: canvasImageB64 || null }),
+    }
+  );
+}
+
+export async function createCustomPartFromDatasheet(payload: {
+  filename: string;
+  raw_text: string;
+  image_b64?: string | null;
+}): Promise<{
+  ok: boolean;
+  component: MicrobitAccessorySpec;
+  driver_snippet: string;
+  provider: string;
+  accessories: MicrobitAccessorySpec[];
+}> {
+  return mbReq("/api/microbit/catalog/from-datasheet", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload),
   });
 }
 

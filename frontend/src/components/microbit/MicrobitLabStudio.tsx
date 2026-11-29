@@ -54,12 +54,16 @@ import {
   type BottomWorkbenchTab,
   type StudioStageId,
 } from "@/components/microbit/StudioStageRail";
+import { AgentTraceCard } from "@/components/shared/AgentTraceCard";
+import { StepUpApprovalModal } from "@/components/shared/StepUpApprovalModal";
+import { ProactiveFixBanner } from "@/components/shared/ProactiveFixBanner";
+import { useCopilotAgent } from "@/hooks/useCopilotAgent";
 import {
   addPhotoCadFeature,
   autoClearCadCollisions,
   autoFitProjectEnclosure,
-  chatWithMicrobitCopilot,
   createCustomComponent,
+  createCustomPartFromDatasheet,
   createMicrobitProject,
   createPhoto3DShape,
   deleteCustomComponent,
@@ -200,8 +204,6 @@ export function MicrobitLabStudio(): React.JSX.Element {
 
   // Right panel mode: AI Co-Pilot Chat vs MicroPython Code
   const [rightTab, setRightTab] = useState<"chat" | "code">("chat");
-  const [chatInput, setChatInput] = useState<string>("");
-  const [chatBusy, setChatBusy] = useState<boolean>(false);
 
   const [liveSensors, setLiveSensors] = useState<MicrobitLiveSensors | null>(null);
   const [liveTilt, setLiveTilt] = useState(false);
@@ -726,6 +728,21 @@ export function MicrobitLabStudio(): React.JSX.Element {
     }
   }, []);
 
+  const handleExtractDatasheet = useCallback(
+    async (payload: { filename: string; raw_text: string }) => {
+      setError(null);
+      try {
+        const res = await createCustomPartFromDatasheet(payload);
+        setCatalog((prev) => (prev ? { ...prev, accessories: res.accessories } : prev));
+        setConsoleLog(`[DATASHEET EXTRACTOR (${res.provider})]\n${res.driver_snippet}`);
+        setNotice(`Extracted '${res.component.name}' (${res.component.dimensions_mm?.join("×")} mm) & drafted starter driver!`);
+      } catch (err) {
+        setError(err instanceof Error ? err.message : "Datasheet extraction failed.");
+      }
+    },
+    []
+  );
+
   const handleAutoFitEnclosure = useCallback(async () => {
     if (!project) return;
     setBusy("autofit");
@@ -831,49 +848,6 @@ export function MicrobitLabStudio(): React.JSX.Element {
     },
     [project]
   );
-
-  const handleSendChat = async (textOverride?: string) => {
-    const msg = (textOverride ?? chatInput).trim();
-    if (!msg || !project || chatBusy) return;
-    setChatInput("");
-    setChatBusy(true);
-    setError(null);
-    setNotice(null);
-    try {
-      const res = await chatWithMicrobitCopilot(project.id, msg, {
-        view_mode: viewMode,
-        render_mode: renderMode,
-        selected_attachment_id: selectedAttachmentId,
-      });
-      setProject(res.project);
-      setCodeDraft(res.project.code);
-      setNotice(
-        msg.startsWith("/")
-          ? `CLI executed: ${msg}`
-          : "AI Co-Pilot updated your 3D Twin, schematic wiring, CAD & code!"
-      );
-      if (res.client_action === "export_stl") {
-        void handleExportStl();
-      } else if (res.client_action === "deploy") {
-        void handleDeploy();
-      } else if (res.client_action === "refresh_cad") {
-        setCadRev((r) => r + 1);
-        void evaluateProjectCad(project.id).then((ev) => setCadDfm(ev.dfm)).catch(() => {});
-        void getPrototypeSummary(project.id).then((ps) => setPrototypeSummary(ps)).catch(() => {});
-      } else if (res.client_action === "download_pack") {
-        void handleExportPrototypeZip();
-      }
-      // Auto-preview the newest rule in 3D if present
-      const latestRule = res.project.sim_rules?.[res.project.sim_rules.length - 1];
-      if (latestRule?.led_icon) setSimLedIcon(latestRule.led_icon);
-      if (typeof latestRule?.servo_angle === "number") setSimServoAngle(latestRule.servo_angle);
-      if (latestRule?.neopixel_hex) setSimNeopixelHex(latestRule.neopixel_hex);
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "AI Co-Pilot chat failed.");
-    } finally {
-      setChatBusy(false);
-    }
-  };
 
   const handleAttachAccessory = async (acc: MicrobitAccessorySpec) => {
     if (!project) return;
@@ -983,6 +957,56 @@ export function MicrobitLabStudio(): React.JSX.Element {
     } finally {
       setBusy(null);
     }
+  };
+
+  const {
+    chatInput,
+    setChatInput,
+    chatBusy,
+    toolTrace,
+    setToolTrace,
+    pendingApproval,
+    setPendingApproval,
+    visualReport,
+    setVisualReport,
+    visualBusy,
+    sendMessage,
+    approvePendingLease,
+    runVisualReview,
+  } = useCopilotAgent({
+    project,
+    onSnapshotForUndo: pushUndoSnapshot,
+    onError: (msg) => setError(msg),
+    onProjectUpdated: (updatedProj, msg, clientAction) => {
+      setProject(updatedProj);
+      setCodeDraft(updatedProj.code);
+      setNotice(msg);
+      if (clientAction === "export_stl") {
+        void handleExportStl();
+      } else if (clientAction === "deploy") {
+        void handleDeploy();
+      } else if (clientAction === "refresh_cad") {
+        setCadRev((r) => r + 1);
+        void evaluateProjectCad(updatedProj.id).then((ev) => setCadDfm(ev.dfm)).catch(() => {});
+        void getPrototypeSummary(updatedProj.id).then((ps) => setPrototypeSummary(ps)).catch(() => {});
+      } else if (clientAction === "download_pack") {
+        void handleExportPrototypeZip();
+      }
+      const latestRule = updatedProj.sim_rules?.[updatedProj.sim_rules.length - 1];
+      if (latestRule?.led_icon) setSimLedIcon(latestRule.led_icon);
+      if (typeof latestRule?.servo_angle === "number") setSimServoAngle(latestRule.servo_angle);
+      if (latestRule?.neopixel_hex) setSimNeopixelHex(latestRule.neopixel_hex);
+    },
+  });
+
+  const handleSendChat = async (textOverride?: string) => {
+    setError(null);
+    setNotice(null);
+    await sendMessage(textOverride, {
+      view_mode: viewMode,
+      render_mode: renderMode,
+      selected_attachment_id: selectedAttachmentId,
+    });
   };
 
   if (!catalog || !project) {
@@ -1183,6 +1207,7 @@ export function MicrobitLabStudio(): React.JSX.Element {
                 onShowInfo={(id) => setInfoAccId(id)}
                 infoAccId={infoAccId}
                 onCreateCustomPart={handleCreateCustomPart}
+                onExtractDatasheet={handleExtractDatasheet}
                 onDeleteCustomPart={handleDeleteCustomPart}
               />
             </CardContent>
@@ -2012,15 +2037,31 @@ export function MicrobitLabStudio(): React.JSX.Element {
                     <Code2 className="h-3.5 w-3.5" /> Code
                   </Button>
                 </div>
-                <Button
-                  size="sm"
-                  variant="ghost"
-                  onClick={() => void hydrate(project.id)}
-                  className="h-7 px-2 text-slate-400 hover:text-white cursor-pointer"
-                  title="Refresh USB status"
-                >
-                  <RefreshCw className="h-3.5 w-3.5" />
-                </Button>
+                <div className="flex items-center gap-1">
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    disabled={visualBusy}
+                    onClick={() => {
+                      const canvasEl = document.querySelector("canvas") as HTMLCanvasElement | null;
+                      void runVisualReview(canvasEl);
+                    }}
+                    className="h-7 gap-1 px-2 text-[10px] cursor-pointer"
+                    title="Run Multimodal Vision + Engineering Critic"
+                  >
+                    <Sparkles className="h-3 w-3 text-eigenia-sky" />
+                    {visualBusy ? "Reviewing..." : "AI Visual Review"}
+                  </Button>
+                  <Button
+                    size="sm"
+                    variant="ghost"
+                    onClick={() => void hydrate(project.id)}
+                    className="h-7 px-2 text-slate-400 hover:text-white cursor-pointer"
+                    title="Refresh USB status"
+                  >
+                    <RefreshCw className="h-3.5 w-3.5" />
+                  </Button>
+                </div>
               </div>
 
               {/* Live Canvas Awareness Strip — proves what the AI Co-Pilot sees right now */}
@@ -2044,6 +2085,33 @@ export function MicrobitLabStudio(): React.JSX.Element {
 
             {rightTab === "chat" ? (
               <CardContent className="flex min-h-0 flex-1 flex-col gap-2.5 p-3">
+                <ProactiveFixBanner
+                  report={visualReport}
+                  onDismiss={() => setVisualReport(null)}
+                  onTriggerFix={(action) => {
+                    if (action === "open_schematic") {
+                      setViewMode("schematic");
+                    } else if (action === "auto_clear_collisions") {
+                      void handleAutoClearCollisions();
+                    } else if (action === "build_pro_case") {
+                      void handleBuildProCase();
+                    } else if (action === "enable_split_lid" && project.cad_document) {
+                      void handleUpdateCadDoc({ ...project.cad_document, split_lid_enabled: true });
+                    } else if (action === "add_level_shifter") {
+                      const sh = catalog.accessories.find((a) => a.id === "i2c_level_shifter");
+                      if (sh) void handleAttachAccessory(sh);
+                    } else if (action === "add_power_pack") {
+                      const bp = catalog.accessories.find((a) => a.id === "lipo_2s_1000");
+                      if (bp) void handleAttachAccessory(bp);
+                    }
+                  }}
+                />
+                <AgentTraceCard
+                  steps={toolTrace}
+                  canUndo={undoStack.length > 0}
+                  onUndo={() => void handleUndo()}
+                  onClear={() => setToolTrace([])}
+                />
                 {/* Scrollable Chat & CLI Output Log */}
                 <div className="min-h-0 flex-1 space-y-2.5 overflow-y-auto pr-1">
                   {(project.chat_history || []).length === 0 ? (
@@ -2178,6 +2246,18 @@ export function MicrobitLabStudio(): React.JSX.Element {
         </div>
         )}
       </div>
+
+      <StepUpApprovalModal
+        request={pendingApproval}
+        onDeny={() => setPendingApproval(null)}
+        onApprove={(reason) =>
+          void approvePendingLease(reason, {
+            view_mode: viewMode,
+            render_mode: renderMode,
+            selected_attachment_id: selectedAttachmentId,
+          })
+        }
+      />
 
       {/* New Project Modal */}
       {newProjOpen && (

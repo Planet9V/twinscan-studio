@@ -2,19 +2,15 @@
 
 import React, { useMemo } from "react";
 import {
-  Background,
-  BackgroundVariant,
-  Controls,
   Handle,
-  MiniMap,
   Position,
-  ReactFlow,
   type Edge,
   type Node,
   type NodeProps,
   type NodeTypes,
 } from "@xyflow/react";
 import "@xyflow/react/dist/style.css";
+import { StudioFlowShell } from "@/components/shared/StudioFlowShell";
 import { Badge } from "@/components/ui/badge";
 import { cn } from "@/lib/utils";
 
@@ -262,37 +258,20 @@ export function TopologyFlowCanvas({
       )}
 
       <div className="flex-1">
-        <ReactFlow
+        <StudioFlowShell
           nodes={flowNodes}
           edges={flowEdges}
           nodeTypes={NODE_TYPES}
           onNodeClick={(_evt, node) => {
             if (onSelectNode) onSelectNode(node.id);
           }}
-          fitView
-          fitViewOptions={{ padding: 0.2 }}
-          proOptions={{ hideAttribution: true }}
-          className="dark bg-eigenia-obsidian"
-          minZoom={0.35}
-          maxZoom={1.75}
-        >
-          <Background variant={BackgroundVariant.Dots} gap={18} size={1} color="#242c38" />
-          <Controls
-            showInteractive={false}
-            className="!border-white/15 !bg-eigenia-shell !text-white"
-          />
-          <MiniMap
-            pannable
-            zoomable
-            nodeColor={(node) => {
-              const d = node.data as TopologyFlowNodeData | undefined;
-              const st = STATUS_STYLES[d?.status ?? "idle"] ?? STATUS_STYLES.idle;
-              return d?.isSelected ? "#E05A10" : st.edge;
-            }}
-            maskColor="rgba(11, 13, 16, 0.72)"
-            className="!border !border-white/15 !bg-eigenia-shell"
-          />
-        </ReactFlow>
+          heightClassName="h-full border-0 rounded-none"
+          miniMapNodeColor={(node) => {
+            const d = node.data as TopologyFlowNodeData | undefined;
+            const st = STATUS_STYLES[d?.status ?? "idle"] ?? STATUS_STYLES.idle;
+            return d?.isSelected ? "#E05A10" : st.edge;
+          }}
+        />
       </div>
     </div>
   );

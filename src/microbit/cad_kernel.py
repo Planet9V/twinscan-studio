@@ -1012,6 +1012,7 @@ def _build_hardware_part_manifolds(
             "name": str(board.get("name") or board_id),
             "kind": "board",
             "position_mm": [0.0, 0.0, floor_z_mm],
+            "rotation_deg": [0.0, 0.0, 0.0],
             "size_mm": [bw, bl, bh],
             "manifold": m3d.Manifold.cube([bw + c2, bl + c2, bh + c2], center=True).translate(
                 [0.0, 0.0, floor_z_mm + bh * 0.5]
@@ -1039,6 +1040,7 @@ def _build_hardware_part_manifolds(
                 "name": str(att.get("label") or spec.get("name") or acc_id),
                 "kind": "attachment",
                 "position_mm": [round(px, 2), round(py, 2), round(floor_z_mm + pz, 2)],
+                "rotation_deg": [round(rx, 1), round(ry, 1), round(rz, 1)],
                 "size_mm": [round(w, 2), round(l, 2), round(h, 2)],
                 "manifold": mf,
             }
@@ -1110,6 +1112,7 @@ def check_cad_collisions(project: Dict[str, Any], clearance_mm: float = 0.0) -> 
                 "collides": collides,
                 "overlap_volume_mm3": round(vol, 2),
                 "position_mm": p["position_mm"],
+                "rotation_deg": p.get("rotation_deg") or [0.0, 0.0, 0.0],
                 "size_mm": p["size_mm"],
                 "suggested_action": "Run 1-Click Auto-Clear to cut a clearance pocket or move part inward." if collides else "Clear",
             }
@@ -1156,7 +1159,7 @@ def auto_clear_cad_collisions(project: Dict[str, Any]) -> Dict[str, Any]:
                     "enabled": True,
                     "size_mm": [round(w + tol * 2.0, 2), round(l + tol * 2.0, 2), round(h + tol * 2.0, 2)],
                     "position_mm": [round(px, 2), round(py, 2), round(max(1.2, pz - tol), 2)],
-                    "rotation_deg": [0.0, 0.0, 0.0],
+                    "rotation_deg": item.get("rotation_deg") or [0.0, 0.0, 0.0],
                     "wall_mm": 2.4,
                     "corner_radius_mm": 1.0,
                     "slot_count": 5,

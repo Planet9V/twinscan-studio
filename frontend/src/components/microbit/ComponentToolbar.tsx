@@ -177,6 +177,7 @@ interface ComponentToolbarProps {
     protocol: string;
     color_hex: string;
   }) => Promise<void>;
+  onExtractDatasheet?: (payload: { filename: string; raw_text: string }) => Promise<void>;
   onDeleteCustomPart?: (partId: string) => Promise<void>;
 }
 
@@ -204,12 +205,16 @@ export function ComponentToolbar({
   onShowInfo,
   infoAccId,
   onCreateCustomPart,
+  onExtractDatasheet,
   onDeleteCustomPart,
 }: ComponentToolbarProps): React.JSX.Element {
   const [search, setSearch] = useState("");
   const [category, setCategory] = useState("all");
   const [subTab, setSubTab] = useState<"library" | "placed">("library");
   const [showCustomForm, setShowCustomForm] = useState(false);
+  const [dsText, setDsText] = useState("");
+  const [dsName, setDsName] = useState("sensor_datasheet.txt");
+  const [dsBusy, setDsBusy] = useState(false);
   const [cName, setCName] = useState("Custom Sensor");
   const [cCat, setCCat] = useState("sensor");
   const [cW, setCW] = useState(28);
@@ -403,6 +408,44 @@ export function ComponentToolbar({
               >
                 {cSaving ? "Saving..." : "Save Custom Part to Library"}
               </Button>
+              {onExtractDatasheet && (
+                <div className="mt-2 flex flex-col gap-1.5 border-t border-white/10 pt-2">
+                  <span className="font-mono text-[9px] uppercase tracking-wider text-eigenia-orange">
+                    Or Paste Datasheet Spec Text (Auto-Extract)
+                  </span>
+                  <Input
+                    value={dsName}
+                    onChange={(e) => setDsName(e.target.value)}
+                    placeholder="Filename (e.g. bme680_spec.txt)"
+                    className="h-6 text-[11px]"
+                  />
+                  <textarea
+                    value={dsText}
+                    onChange={(e) => setDsText(e.target.value)}
+                    rows={2}
+                    placeholder="e.g. 25.4x25.4x4.5 mm, 3.3V, 12mA, I2C 0x77..."
+                    className="w-full rounded border border-white/10 bg-eigenia-shell p-1.5 font-mono text-[10px] text-white"
+                  />
+                  <Button
+                    size="sm"
+                    variant="secondary"
+                    className="h-6 w-full text-[10px]"
+                    disabled={dsBusy || !dsText.trim()}
+                    onClick={async () => {
+                      setDsBusy(true);
+                      try {
+                        await onExtractDatasheet({ filename: dsName.trim() || "datasheet.txt", raw_text: dsText.trim() });
+                        setDsText("");
+                        setShowCustomForm(false);
+                      } finally {
+                        setDsBusy(false);
+                      }
+                    }}
+                  >
+                    {dsBusy ? "Extracting..." : "Datasheet -> Custom Part & Driver"}
+                  </Button>
+                </div>
+              )}
             </div>
           )}
 

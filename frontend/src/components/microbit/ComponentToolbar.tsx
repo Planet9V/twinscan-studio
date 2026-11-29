@@ -131,6 +131,16 @@ export function HardwarePartSvgIcon({
           <line x1="18" y1="24" x2="32" y2="24" stroke="#38bdf8" strokeWidth="1.5" />
         </svg>
       );
+    case "power":
+      return (
+        <svg viewBox="0 0 64 44" className={className} fill="none">
+          <rect x="8" y="10" width="44" height="24" rx="4" fill="#0f172a" stroke={color} strokeWidth="2" />
+          <rect x="52" y="16" width="5" height="12" rx="1.5" fill={color} />
+          <rect x="13" y="15" width="9" height="14" rx="1.5" fill="#10b981" fillOpacity="0.85" />
+          <rect x="25" y="15" width="9" height="14" rx="1.5" fill="#10b981" fillOpacity="0.85" />
+          <path d="M43 14L38 22H42L39 30L46 21H42L43 14Z" fill="#facc15" />
+        </svg>
+      );
     default:
       return (
         <svg viewBox="0 0 64 44" className={className} fill="none">
@@ -178,6 +188,7 @@ const CATEGORIES = [
   { id: "actuator", label: "Actuators" },
   { id: "display", label: "Displays" },
   { id: "audio", label: "Audio" },
+  { id: "power", label: "Power & Battery" },
 ];
 
 export function ComponentToolbar({

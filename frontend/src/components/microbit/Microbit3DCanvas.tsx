@@ -76,6 +76,8 @@ interface Microbit3DCanvasProps {
   onSelectCadFeature?: (featureId: string | null) => void;
   onMoveCadFeature?: (featureId: string, positionMm: [number, number, number]) => void;
   onVirtualTrigger: (trigger: MicrobitTrigger) => void;
+  caliperMode?: boolean;
+  onCaliperChange?: (m: { distMm: number; dxMm: number; dyMm: number; dzMm: number } | null) => void;
 }
 
 const LED_ICONS: Record<string, number[][]> = {
@@ -195,6 +197,8 @@ export const Microbit3DCanvas = React.forwardRef<Microbit3DHandle, Microbit3DCan
       onSelectCadFeature,
       onMoveCadFeature,
       onVirtualTrigger,
+      caliperMode = false,
+      onCaliperChange,
     },
     ref
   ) {
@@ -225,6 +229,8 @@ export const Microbit3DCanvas = React.forwardRef<Microbit3DHandle, Microbit3DCan
     const printPlateGroupRef = useRef<THREE.Group | null>(null);
     const cadFeatureGroupRef = useRef<THREE.Group | null>(null);
     const cadFeatureObjByIdRef = useRef<Map<string, THREE.Group>>(new Map());
+    const caliperGroupRef = useRef<THREE.Group | null>(null);
+    const caliperPointsRef = useRef<THREE.Vector3[]>([]);
     const clippingPlaneRef = useRef<THREE.Plane>(new THREE.Plane(new THREE.Vector3(0, -1, 0), 999));
     const rendererRef = useRef<THREE.WebGLRenderer | null>(null);
     const attachmentObjByIdRef = useRef<Map<string, THREE.Group>>(new Map());
@@ -251,6 +257,10 @@ export const Microbit3DCanvas = React.forwardRef<Microbit3DHandle, Microbit3DCan
     onMoveCadFeatureRef.current = onMoveCadFeature;
     const onVirtualTriggerRef = useRef(onVirtualTrigger);
     onVirtualTriggerRef.current = onVirtualTrigger;
+    const caliperModeRef = useRef(caliperMode);
+    caliperModeRef.current = caliperMode;
+    const onCaliperChangeRef = useRef(onCaliperChange);
+    onCaliperChangeRef.current = onCaliperChange;
 
     const targetRotRef = useRef<{ rx: number; rz: number }>({ rx: 0, rz: 0 });
     const targetServoRadRef = useRef<number>(0);
@@ -492,6 +502,11 @@ export const Microbit3DCanvas = React.forwardRef<Microbit3DHandle, Microbit3DCan
       cadFeatureGroupRef.current = cadFeatureGroup;
       scene.add(cadFeatureGroup);
 
+      const caliperGroup = new THREE.Group();
+      caliperGroupRef.current = caliperGroup;
+      caliperPointsRef.current = [];
+      scene.add(caliperGroup);
+
       // --- DIRECT CAD WORKBENCH PLANE DRAG + MAGNETIC SNAP + SMART ALIGNMENT GUIDES ---
       const raycaster = new THREE.Raycaster();
       const ndc = new THREE.Vector2();
@@ -577,6 +592,9 @@ export const Microbit3DCanvas = React.forwardRef<Microbit3DHandle, Microbit3DCan
         if (e.button !== 0) return;
         pointerDownPos = { x: e.clientX, y: e.clientY };
         didDragMove = false;
+        if (caliperModeRef.current) {
+          return;
+        }
         updateNdc(e);
         raycaster.setFromCamera(ndc, camera);
 
@@ -653,6 +671,9 @@ export const Microbit3DCanvas = React.forwardRef<Microbit3DHandle, Microbit3DCan
         }
 
         // Hover silhouette detection
+        if (caliperModeRef.current) {
+          return;
+        }
         const attObjs = Array.from(attachmentObjByIdRef.current.values());
         const hits = raycaster.intersectObjects(attObjs, true);
         const root = hits.length > 0 ? findAttachmentRoot(hits[0].object) : null;
@@ -694,6 +715,71 @@ export const Microbit3DCanvas = React.forwardRef<Microbit3DHandle, Microbit3DCan
           draggingObj = null;
           draggingId = null;
           draggingKind = null;
+          return;
+        }
+
+        // Precision 3D surface picking when Caliper Mode is active
+        if (caliperModeRef.current) {
+          if (e.button !== 0) return;
+          if (Math.hypot(e.clientX - pointerDownPos.x, e.clientY - pointerDownPos.y) <= 5) {
+            updateNdc(e);
+            raycaster.setFromCamera(ndc, camera);
+            const targets = [
+              boardGroupRef.current,
+              attachmentsGroupRef.current,
+              cadSolidGroupRef.current,
+              enclosureGroupRef.current,
+            ].filter((g): g is THREE.Group => g !== null);
+            const hits = raycaster.intersectObjects(targets, true);
+            if (hits.length > 0 && caliperGroupRef.current) {
+              const pt = hits[0].point.clone();
+              const cg = caliperGroupRef.current;
+              const pts = caliperPointsRef.current;
+              if (pts.length === 0 || pts.length >= 2) {
+                cg.clear();
+                caliperPointsRef.current = [pt];
+                const markerA = new THREE.Mesh(
+                  new THREE.SphereGeometry(0.08, 20, 20),
+                  new THREE.MeshStandardMaterial({
+                    color: 0x22d3ee,
+                    emissive: 0x22d3ee,
+                    emissiveIntensity: 1.6,
+                    roughness: 0.2,
+                  })
+                );
+                markerA.position.copy(pt);
+                cg.add(markerA);
+                onCaliperChangeRef.current?.(null);
+              } else {
+                const ptA = pts[0];
+                pts.push(pt);
+                const markerB = new THREE.Mesh(
+                  new THREE.SphereGeometry(0.08, 20, 20),
+                  new THREE.MeshStandardMaterial({
+                    color: 0xf97316,
+                    emissive: 0xf97316,
+                    emissiveIntensity: 1.6,
+                    roughness: 0.2,
+                  })
+                );
+                markerB.position.copy(pt);
+                const lineGeo = new THREE.BufferGeometry().setFromPoints([ptA, pt]);
+                const line = new THREE.Line(
+                  lineGeo,
+                  new THREE.LineBasicMaterial({ color: 0x22d3ee, depthTest: false })
+                );
+                line.renderOrder = 999;
+                cg.add(markerB, line);
+
+                // 1 Three.js unit = 10 mm; X -> CAD X, -Z -> CAD Y, Y -> CAD Z
+                const dxMm = Math.round((pt.x - ptA.x) * 100) / 10;
+                const dyMm = Math.round(-(pt.z - ptA.z) * 100) / 10;
+                const dzMm = Math.round((pt.y - ptA.y) * 100) / 10;
+                const distMm = Math.round(ptA.distanceTo(pt) * 100) / 10;
+                onCaliperChangeRef.current?.({ distMm, dxMm, dyMm, dzMm });
+              }
+            }
+          }
           return;
         }
 
@@ -778,6 +864,15 @@ export const Microbit3DCanvas = React.forwardRef<Microbit3DHandle, Microbit3DCan
         renderer.dispose();
       };
     }, [boardId, pins]);
+
+    // Clear 3D caliper measurement markers when caliperMode is disabled
+    useEffect(() => {
+      if (!caliperMode) {
+        caliperGroupRef.current?.clear();
+        caliperPointsRef.current = [];
+        onCaliperChangeRef.current?.(null);
+      }
+    }, [caliperMode]);
 
     // Sync selected component outline highlight
     useEffect(() => {
@@ -1303,8 +1398,16 @@ export const Microbit3DCanvas = React.forwardRef<Microbit3DHandle, Microbit3DCan
       apply(cadSolidGroupRef.current, 0x38bdf8, 0.78);
     }, [renderMode, attachments, enclosureConfig, customShapes, showEnclosure, cadPreviewGlbUrl]);
 
+    const cursorClass = caliperMode
+      ? "cursor-crosshair"
+      : cursorStyle === "grabbing"
+        ? "cursor-grabbing"
+        : cursorStyle === "grab"
+          ? "cursor-grab"
+          : "cursor-default";
+
     return (
-      <div className="relative h-full w-full" style={{ cursor: cursorStyle }}>
+      <div className={`relative h-full w-full ${cursorClass}`}>
         <div ref={mountRef} className="h-full w-full" />
         {/* Live Studio CAD Direct-Drag Readout Pill */}
         {dragReadout && (
@@ -1313,7 +1416,9 @@ export const Microbit3DCanvas = React.forwardRef<Microbit3DHandle, Microbit3DCan
           </div>
         )}
         <div className="pointer-events-none absolute top-2 left-2 rounded border border-white/10 bg-slate-950/75 px-2 py-0.5 font-mono text-[9px] text-slate-300 backdrop-blur">
-          Studio PBR · Direct Plane Drag · Hold Alt = Free Move
+          {caliperMode
+            ? "3D Caliper Mode · Click 2 Surfaces to Measure (mm)"
+            : "Studio PBR · Direct Plane Drag · Hold Alt = Free Move"}
         </div>
       </div>
     );

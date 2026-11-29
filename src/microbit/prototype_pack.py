@@ -15,9 +15,12 @@ from __future__ import annotations
 import csv
 import io
 import math
+import sys
 import zipfile
 from typing import Any, Dict, List, Optional, Sequence, Tuple
+from xml.sax.saxutils import escape as _xml_escape
 
+from src.microbit import cad_kernel
 from src.microbit.cad_kernel import _export_3mf_bytes, evaluate_cad_document, sanitize_cad_document
 from src.microbit.catalog import ACCESSORY_BY_ID, BOARD_PROFILES
 from src.microbit.print_materials import HEAT_SET_INSERTS, get_material
@@ -62,6 +65,16 @@ _ACCESSORY_POWER_AND_COST: Dict[str, Dict[str, Any]] = {
     "external_speaker": {"rail": "3.3V", "normal_ma": 35, "peak_ma": 140, "unit_cost_usd": 6.50, "basis": "estimate"},
     "oled_ssd1306": {"rail": "3.3V", "normal_ma": 12, "peak_ma": 28, "unit_cost_usd": 5.50, "basis": "spec"},
     "i2c_level_shifter": {"rail": "3.3V", "normal_ma": 1, "peak_ma": 2, "unit_cost_usd": 2.50, "basis": "spec"},
+    "lipo_2s_1000": {"rail": "5.0V", "normal_ma": 0, "peak_ma": 0, "unit_cost_usd": 12.95, "basis": "spec"},
+    "battery_18650_holder": {"rail": "5.0V", "normal_ma": 0, "peak_ma": 0, "unit_cost_usd": 8.50, "basis": "spec"},
+    "aaa_2x_pack": {"rail": "3.3V", "normal_ma": 0, "peak_ma": 0, "unit_cost_usd": 3.50, "basis": "spec"},
+    "usbc_pd_5v_breakout": {"rail": "5.0V", "normal_ma": 0, "peak_ma": 0, "unit_cost_usd": 4.95, "basis": "spec"},
+}
+
+_KNOWN_BATTERY_MAH: Dict[str, Tuple[str, int]] = {
+    "lipo_2s_1000": ("2S LiPo Battery Pack (1000mAh)", 1000),
+    "battery_18650_holder": ("18650 Li-Ion Battery Holder (2600mAh)", 2600),
+    "aaa_2x_pack": ("2x AAA Battery Pack (1000mAh)", 1000),
 }
 
 
@@ -69,7 +82,7 @@ def compute_power_budget(
     board_id: str,
     attachments: Sequence[Dict[str, Any]],
 ) -> Dict[str, Any]:
-    """Compute per-rail (3.3V / 5.0V) normal & peak current draw with 125% PSU headroom."""
+    """Compute per-rail (3.3V / 5.0V) normal & peak current draw with 125% PSU headroom and battery runtime."""
     board = BOARD_PROFILES.get(board_id) or BOARD_PROFILES["microbit_v2"]
     b_pwr = _BOARD_POWER_AND_COST.get(board_id) or _BOARD_POWER_AND_COST["microbit_v2"]
 
@@ -86,13 +99,33 @@ def compute_power_budget(
     ext_3v3_peak = 0
     ext_5v_normal = 0
     ext_5v_peak = 0
+    battery_mah = 0
+    battery_names: List[str] = []
 
     for att in attachments:
         acc_id = str(att.get("accessory_id") or "")
-        meta = _ACCESSORY_POWER_AND_COST.get(
-            acc_id,
-            {"rail": "3.3V", "normal_ma": 15, "peak_ma": 40, "unit_cost_usd": 5.0, "basis": "estimate"},
+        spec = ACCESSORY_BY_ID.get(acc_id) or {}
+
+        spec_mah = spec.get("battery_mah")
+        if spec_mah is not None:
+            try:
+                mah_val = int(float(spec_mah))
+            except (TypeError, ValueError):
+                mah_val = 0
+            if mah_val > 0:
+                battery_mah += mah_val
+                battery_names.append(str(att.get("label") or spec.get("name") or acc_id))
+        elif acc_id in _KNOWN_BATTERY_MAH:
+            fallback_name, mah_val = _KNOWN_BATTERY_MAH[acc_id]
+            battery_mah += mah_val
+            battery_names.append(str(att.get("label") or spec.get("name") or fallback_name))
+
+        default_draw = (
+            {"rail": "5.0V", "normal_ma": 0, "peak_ma": 0, "unit_cost_usd": 5.0, "basis": "spec"}
+            if spec.get("category") == "power" or acc_id in _KNOWN_BATTERY_MAH
+            else {"rail": "3.3V", "normal_ma": 15, "peak_ma": 40, "unit_cost_usd": 5.0, "basis": "estimate"}
         )
+        meta = _ACCESSORY_POWER_AND_COST.get(acc_id, default_draw)
         rail = str(meta["rail"])
         n_ma = int(meta["normal_ma"])
         p_ma = int(meta["peak_ma"])
@@ -115,6 +148,14 @@ def compute_power_budget(
     total_normal_ma = int(b_pwr["normal_ma"]) + ext_3v3_normal + ext_5v_normal
     total_peak_ma = int(b_pwr["peak_ma"]) + ext_3v3_peak + ext_5v_peak
     recommended_psu_ma = int(math.ceil(total_peak_ma * 1.25))
+
+    battery_pack_name: Optional[str] = " + ".join(battery_names) if battery_names else None
+    estimated_runtime_typical_hr: Optional[float] = (
+        round(0.85 * battery_mah / (total_normal_ma or 1), 2) if battery_mah > 0 else None
+    )
+    estimated_runtime_peak_hr: Optional[float] = (
+        round(0.85 * battery_mah / (total_peak_ma or 1), 2) if battery_mah > 0 else None
+    )
 
     rail_3v3_limit = int(b_pwr["rail_3v3_max_ma"])
     rail_5v_limit = int(b_pwr["rail_5v_max_ma"])
@@ -147,6 +188,10 @@ def compute_power_budget(
         "total_normal_ma": total_normal_ma,
         "total_peak_ma": total_peak_ma,
         "recommended_psu_ma": recommended_psu_ma,
+        "battery_pack_name": battery_pack_name,
+        "battery_mah": battery_mah,
+        "estimated_runtime_typical_hr": estimated_runtime_typical_hr,
+        "estimated_runtime_peak_hr": estimated_runtime_peak_hr,
         "warnings": warnings,
     }
 
@@ -454,13 +499,23 @@ def generate_assembly_and_bringup_md(
         f"**Target Material:** {mat['name']} ({mat['process']})  ",
         f"**Estimated Unit Cost:** `${bom['total_cost_usd']:.2f}` | **Assembled Mass:** `{bom['total_mass_g']} g`  ",
         f"**Peak Current:** `{power_budget['total_peak_ma']} mA` | **Recommended PSU (125%):** `>= {power_budget['recommended_psu_ma']} mA`",
-        "",
-        "---",
-        "",
-        "## 1. 3D Printing & Slicer Profile",
-        f"- **Material:** {mat['name']} (Nozzle `{mat['nozzle_temp_c']}°C`, Bed `{mat['bed_temp_c']}°C`, Shrinkage `{mat['shrinkage_pct']}%`)",
-        f"- **Settings:** `0.20 mm` layer height, **4 perimeter walls**, 5 top/bottom layers, `{cad_doc.get('infill_pct', 25)}%` Gyroid infill",
     ]
+    if int(power_budget.get("battery_mah") or 0) > 0:
+        lines.append(
+            f"**Battery Pack:** {power_budget.get('battery_pack_name')} (`{power_budget['battery_mah']} mAh`) | "
+            f"**Est. Runtime:** `~{power_budget.get('estimated_runtime_typical_hr')} hr` typical / "
+            f"`~{power_budget.get('estimated_runtime_peak_hr')} hr` peak"
+        )
+    lines.extend(
+        [
+            "",
+            "---",
+            "",
+            "## 1. 3D Printing & Slicer Profile",
+            f"- **Material:** {mat['name']} (Nozzle `{mat['nozzle_temp_c']}°C`, Bed `{mat['bed_temp_c']}°C`, Shrinkage `{mat['shrinkage_pct']}%`)",
+            f"- **Settings:** `0.20 mm` layer height, **4 perimeter walls**, 5 top/bottom layers, `{cad_doc.get('infill_pct', 25)}%` Gyroid infill",
+        ]
+    )
     if dfm and cad_doc.get("features"):
         lines.append(
             f"- **Evaluated Solid:** `{dfm['bounding_box_mm'][0]}×{dfm['bounding_box_mm'][1]}×{dfm['bounding_box_mm'][2]} mm`, "
@@ -511,6 +566,142 @@ def build_prototype_summary(project: Dict[str, Any]) -> Dict[str, Any]:
     }
 
 
+def generate_mounting_template_svg(project: Dict[str, Any]) -> str:
+    """Generate a true 1:1 millimeter-scale SVG drill & mounting fit-check template.
+
+    Includes the controller board outline, mounting hole crosshairs, attached
+    module outlines + mounting holes, and a 50 mm calibration scale bar.
+
+    Args:
+        project: Hardware project dictionary with ``board_id``, ``name``, and ``attachments``.
+
+    Returns:
+        UTF-8 SVG markup with physical millimeter ``width``, ``height``, and ``viewBox``.
+    """
+    board_id = str(project.get("board_id") or "microbit_v2")
+    board = BOARD_PROFILES.get(board_id) or BOARD_PROFILES["microbit_v2"]
+    b_dims = board.get("dimensions_mm") or [51.6, 42.0, 11.7]
+    bw, bl = float(b_dims[0]), float(b_dims[1])
+    attachments = project.get("attachments") or []
+
+    min_x, max_x = -bw * 0.5, bw * 0.5
+    min_y, max_y = -bl * 0.5, bl * 0.5
+
+    mod_boxes: List[Dict[str, Any]] = []
+    for att in attachments:
+        acc_id = str(att.get("accessory_id") or "")
+        spec = ACCESSORY_BY_ID.get(acc_id) or {}
+        dims = spec.get("dimensions_mm") or [30.0, 20.0, 10.0]
+        aw, al = float(dims[0]), float(dims[1])
+        pos = att.get("position_mm") or [0.0, -(bl * 0.5 + 24.0), 0.0]
+        ax, ay = float(pos[0]), float(pos[1])
+        min_x = min(min_x, ax - aw * 0.5)
+        max_x = max(max_x, ax + aw * 0.5)
+        min_y = min(min_y, ay - al * 0.5)
+        max_y = max(max_y, ay + al * 0.5)
+        mod_boxes.append(
+            {
+                "label": str(att.get("label") or spec.get("name") or acc_id),
+                "x": ax,
+                "y": ay,
+                "w": aw,
+                "l": al,
+                "holes": spec.get("mounting_holes_mm") or [],
+            }
+        )
+
+    margin = 16.0
+    header_h = 14.0
+    footer_h = 22.0
+    content_w = max_x - min_x
+    content_h = max_y - min_y
+    w_mm = round(max(content_w + margin * 2.0, 96.0), 1)
+    h_mm = round(content_h + margin * 2.0 + header_h + footer_h, 1)
+
+    extra_x = (w_mm - (content_w + margin * 2.0)) * 0.5
+    origin_x = margin + extra_x - min_x
+    origin_y = header_h + margin + max_y  # CAD +Y goes up -> SVG -Y
+
+    def _sx(x: float) -> float:
+        return origin_x + x
+
+    def _sy(y: float) -> float:
+        return origin_y - y
+
+    def _crosshair_svg(cx: float, cy: float, diam_mm: float, stroke: str = "#dc2626") -> List[str]:
+        r = max(0.8, diam_mm * 0.5)
+        arm = r + 1.8
+        return [
+            f'    <circle cx="{cx:.2f}" cy="{cy:.2f}" r="{r:.2f}" fill="none" stroke="{stroke}" stroke-width="0.35" />',
+            f'    <line x1="{cx - arm:.2f}" y1="{cy:.2f}" x2="{cx + arm:.2f}" y2="{cy:.2f}" stroke="{stroke}" stroke-width="0.25" />',
+            f'    <line x1="{cx:.2f}" y1="{cy - arm:.2f}" x2="{cx:.2f}" y2="{cy + arm:.2f}" stroke="{stroke}" stroke-width="0.25" />',
+        ]
+
+    proj_title = _xml_escape(str(project.get("name") or "Hardware Prototype"))
+    board_title = _xml_escape(str(board.get("name") or board_id))
+
+    svg_lines: List[str] = [
+        f'<svg xmlns="http://www.w3.org/2000/svg" width="{w_mm:.1f}mm" height="{h_mm:.1f}mm" viewBox="0 0 {w_mm:.1f} {h_mm:.1f}">',
+        f"  <title>{proj_title} — 1:1 mm Mounting Template</title>",
+        f'  <rect x="0" y="0" width="{w_mm:.1f}" height="{h_mm:.1f}" fill="#ffffff" />',
+        f'  <rect x="2" y="2" width="{w_mm - 4.0:.1f}" height="{h_mm - 4.0:.1f}" fill="none" stroke="#cbd5e1" stroke-width="0.3" stroke-dasharray="2,2" />',
+        f'  <text x="8" y="9" font-family="Helvetica, Arial, sans-serif" font-size="3.8" font-weight="bold" fill="#0f172a">{proj_title} — 1:1 Mounting Template ({board_title})</text>',
+        f'  <text x="8" y="13.2" font-family="Helvetica, Arial, sans-serif" font-size="2.6" fill="#475569">Print at 100% / Actual Size (disable Fit-to-Page). Verify 50 mm scale bar with a ruler before drilling.</text>',
+        '  <g id="board-outline">',
+        f'    <rect x="{_sx(-bw * 0.5):.2f}" y="{_sy(bl * 0.5):.2f}" width="{bw:.2f}" height="{bl:.2f}" rx="1.5" fill="#f8fafc" stroke="#0f172a" stroke-width="0.45" />',
+        f'    <text x="{_sx(0.0):.2f}" y="{_sy(0.0):.2f}" text-anchor="middle" dominant-baseline="middle" font-family="Helvetica, Arial, sans-serif" font-size="3.2" font-weight="bold" fill="#0f172a">{board_title}</text>',
+        f'    <text x="{_sx(0.0):.2f}" y="{_sy(0.0) + 4.2:.2f}" text-anchor="middle" font-family="Helvetica, Arial, sans-serif" font-size="2.4" fill="#64748b">{bw:.1f} × {bl:.1f} mm</text>',
+    ]
+
+    for hole in board.get("mounting_holes_mm") or []:
+        if len(hole) >= 3:
+            svg_lines.extend(_crosshair_svg(_sx(float(hole[0])), _sy(float(hole[1])), float(hole[2])))
+    svg_lines.append("  </g>")
+
+    svg_lines.append('  <g id="attached-modules">')
+    for mod in mod_boxes:
+        mx = _sx(mod["x"] - mod["w"] * 0.5)
+        my = _sy(mod["y"] + mod["l"] * 0.5)
+        lbl = _xml_escape(mod["label"])
+        svg_lines.append(
+            f'    <rect x="{mx:.2f}" y="{my:.2f}" width="{mod["w"]:.2f}" height="{mod["l"]:.2f}" rx="1.0" fill="#f0f9ff" fill-opacity="0.5" stroke="#0284c7" stroke-width="0.4" stroke-dasharray="2.5,1.2" />'
+        )
+        svg_lines.append(
+            f'    <text x="{_sx(mod["x"]):.2f}" y="{_sy(mod["y"]):.2f}" text-anchor="middle" dominant-baseline="middle" font-family="Helvetica, Arial, sans-serif" font-size="2.6" fill="#0369a1">{lbl}</text>'
+        )
+        for hole in mod["holes"]:
+            if len(hole) >= 3:
+                svg_lines.extend(
+                    _crosshair_svg(
+                        _sx(mod["x"] + float(hole[0])),
+                        _sy(mod["y"] + float(hole[1])),
+                        float(hole[2]),
+                        stroke="#0284c7",
+                    )
+                )
+    svg_lines.append("  </g>")
+
+    # 50 mm Calibration Scale Bar
+    bar_x = 10.0
+    bar_y = h_mm - 13.0
+    svg_lines.extend(
+        [
+            '  <g id="calibration-scale-bar">',
+            f'    <rect x="{bar_x:.1f}" y="{bar_y:.1f}" width="50.0" height="3.5" fill="none" stroke="#0f172a" stroke-width="0.35" />',
+            f'    <rect x="{bar_x:.1f}" y="{bar_y:.1f}" width="10.0" height="3.5" fill="#0f172a" />',
+            f'    <rect x="{bar_x + 20.0:.1f}" y="{bar_y:.1f}" width="10.0" height="3.5" fill="#0f172a" />',
+            f'    <rect x="{bar_x + 40.0:.1f}" y="{bar_y:.1f}" width="10.0" height="3.5" fill="#0f172a" />',
+            f'    <text x="{bar_x:.1f}" y="{bar_y + 7.0:.1f}" font-family="Helvetica, Arial, sans-serif" font-size="2.5" fill="#0f172a">0 mm</text>',
+            f'    <text x="{bar_x + 25.0:.1f}" y="{bar_y + 7.0:.1f}" text-anchor="middle" font-family="Helvetica, Arial, sans-serif" font-size="2.5" fill="#0f172a">25 mm</text>',
+            f'    <text x="{bar_x + 50.0:.1f}" y="{bar_y + 7.0:.1f}" text-anchor="end" font-family="Helvetica, Arial, sans-serif" font-size="2.5" font-weight="bold" fill="#0f172a">50 mm</text>',
+            f'    <text x="{bar_x + 54.0:.1f}" y="{bar_y + 2.8:.1f}" font-family="Helvetica, Arial, sans-serif" font-size="2.6" fill="#334155">50 mm Calibration Bar (1:1)</text>',
+            "  </g>",
+            "</svg>",
+        ]
+    )
+    return "\n".join(svg_lines) + "\n"
+
+
 def build_prototype_release_zip(project: Dict[str, Any]) -> Tuple[bytes, str]:
     """Build a complete Open-Source Hardware Maker Release Package ``.zip`` in a single pass."""
     board_id = str(project.get("board_id") or "microbit_v2")
@@ -532,6 +723,7 @@ def build_prototype_release_zip(project: Dict[str, Any]) -> Tuple[bytes, str]:
     bom = compute_engineering_bom(board_id, attachments, cad_doc, dfm)
     checklist = build_bringup_checklist(board_id, cad_doc, power_budget)
     guide_md = generate_assembly_and_bringup_md(project, bom, power_budget, wire_cuts, dfm, checklist)
+    template_svg = generate_mounting_template_svg(project)
 
     # BOM CSV
     bom_buf = io.StringIO()
@@ -554,9 +746,29 @@ def build_prototype_release_zip(project: Dict[str, Any]) -> Tuple[bytes, str]:
         zf.writestr("Electronics/wire_cut_list.csv", wire_buf.getvalue())
         zf.writestr("Electronics/firmware.py", str(project.get("code") or "# Firmware\n"))
         zf.writestr("Documentation/ASSEMBLY_AND_BRINGUP.md", guide_md)
+        zf.writestr("Documentation/mounting_template_1to1.svg", template_svg)
         if mesh is not None:
             mat_id = cad_doc["material_id"]
             zf.writestr(f"3D_Printing/{safe_name}_{mat_id}.3mf", _export_3mf_bytes(mesh, safe_name))
             zf.writestr(f"3D_Printing/{safe_name}_{mat_id}.stl", bytes(mesh.export(file_type="stl")))
+
+            if cad_doc.get("split_lid_enabled") and hasattr(cad_kernel, "export_split_lid_parts"):
+                try:
+                    parts = cad_kernel.export_split_lid_parts(cad_doc, board_id=board_id)
+                    if isinstance(parts, dict):
+                        if parts.get("base_stl"):
+                            zf.writestr("3D_Printing/enclosure_base.stl", bytes(parts["base_stl"]))
+                        if parts.get("lid_stl"):
+                            zf.writestr("3D_Printing/enclosure_lid.stl", bytes(parts["lid_stl"]))
+                except Exception as exc:
+                    sys.stderr.write(f"[prototype_pack] Split-lid STL export warning: {exc}\n")
+
+            if hasattr(cad_kernel, "export_cad_step_bytes"):
+                try:
+                    step_bytes = cad_kernel.export_cad_step_bytes(cad_doc, board_id=board_id)
+                    if step_bytes:
+                        zf.writestr("3D_Printing/enclosure.step", bytes(step_bytes))
+                except Exception as exc:
+                    sys.stderr.write(f"[prototype_pack] STEP export skipped: {exc}\n")
 
     return zbuf.getvalue(), f"{safe_name}_prototype_pack.zip"

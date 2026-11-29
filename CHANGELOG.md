@@ -4,6 +4,29 @@ All notable changes to **Eigenia // TwinScan Studio** are documented in this fil
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [2.3.0] - 2026-11-28
+
+### Added
+- **5-Stage Guided Pipeline Rail & Unified 4-Tab Workbench (`/microbit`):**
+  - Glassmorphic `StudioStageRail` (`1. Concept & Parts` → `2. Wire & Verify` → `3. Simulate & Code` → `4. 3D CAD & Fit` → `5. Print & Build Pack`) with live readiness status dots that synchronizes both the 3D Viewport Mode and the 4-Tab Bottom Workbench (`CAD Studio`, `Sim & Serial`, `Code, Pins & Deploy`, `Prototype Pack`).
+  - Floating viewport HUD alert pills for 3D collisions (`Auto-Clear`) and stale enclosures (`Rebuild Case`).
+- **Interactive 3D Point-to-Point Caliper (`I`) & Parametric Port Auto-Tracking:**
+  - Click-to-measure 3D caliper inside `Microbit3DCanvas` (`Dist`, `ΔX`, `ΔY`, `ΔZ` in mm) with glowing endpoint markers and keyboard shortcut `I`.
+  - Moving an attached sensor/module automatically shifts any CAD cutout feature tagged with `linked_attachment_id`.
+- **Manufacturing-Grade CAD & Export Upgrades:**
+  - **ISO-10303-21 `.STEP` BREP Export** via `build123d` (`POST /api/microbit/projects/{id}/cad/export/step` and bundled `3D_Printing/enclosure.step` in Release `.ZIP`).
+  - **Stepped Tongue-and-Groove Split-Lid + M3 Countersunk Holes:** 1.6 mm interlocking mating registration lip with material-aware clearance and countersunk M3 fastener bores above `heat_set_boss` features, exported as separate `3D_Printing/enclosure_base.stl` and `3D_Printing/enclosure_lid.stl` (lid flipped flat).
+  - **True 1:1 Printable `.SVG` Mounting & Drill Template** (`GET /api/microbit/projects/{id}/prototype/template.svg` and bundled `Documentation/mounting_template_1to1.svg`) with board/module outlines, hole crosshairs, and 50 mm calibration scale bar.
+- **Power & Battery Catalog + Runtime Estimator:**
+  - Added 4 power modules (`lipo_2s_1000`, `battery_18650_holder`, `aaa_2x_pack`, `usbc_pd_5v_breakout`) under the `Power & Battery` category with live typical/peak battery runtime estimation (85% usable capacity) in Tab 4 and `ASSEMBLY_AND_BRINGUP.md`.
+- **Multi-Board Rule Compiler:**
+  - `compile_rules_to_board_code` compiles simulation rules to MicroPython (`microbit_v2`), Python 3 `gpiozero` + `smbus2` (`rpi5_16gb`), or ROS 2 Humble `rclpy` Node (`puppypi_pro`).
+
+### Changed
+- Added `build123d>=0.8.0,<1.0.0` to `requirements.txt` for parametric BREP `.STEP` export.
+- Bumped backend FastAPI and frontend Next.js package versions from `2.2.0` to `2.3.0`.
+- Expanded automated test suite to `255` passing `pytest` tests (`0` failures).
+
 ## [2.2.0] - 2026-11-28
 
 ### Added

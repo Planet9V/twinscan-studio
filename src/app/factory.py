@@ -240,7 +240,7 @@ def create_app(
 
     app = FastAPI(
         title="Eigenia TwinScan API",
-        version="2.2.0",
+        version="2.3.0",
         description="Exemplar LD19 LiDAR, OpenRouter Vision & Direct Research, PostgreSQL 18 pgvector/Storage & Neo4j G_CPDT Studio",
         lifespan=lifespan,
     )

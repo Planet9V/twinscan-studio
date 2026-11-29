@@ -1,15 +1,17 @@
 "use client";
 
-import React, { useRef, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import {
   AlertTriangle,
   ArrowDown,
   ArrowUp,
+  BatteryCharging,
   Box,
   CheckCircle2,
   Download,
   Eye,
   EyeOff,
+  FileCode2,
   Flame,
   Layers,
   Loader2,
@@ -22,20 +24,23 @@ import {
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import type {
-  CadBooleanOp,
-  CadCollisionReport,
-  CadDfmReport,
-  CadDocument,
-  CadFeature,
-  CadFeatureKind,
-  PrintMaterialSpec,
-  PrinterProfileSpec,
-  PrototypeSummary,
+import {
+  getMountingTemplateSvgUrl,
+  type CadBooleanOp,
+  type CadCollisionReport,
+  type CadDfmReport,
+  type CadDocument,
+  type CadFeature,
+  type CadFeatureKind,
+  type PrintMaterialSpec,
+  type PrinterProfileSpec,
+  type PrototypeSummary,
 } from "@/lib/microbitApi";
 import { cn } from "@/lib/utils";
 
 interface CadStudioPanelProps {
+  projectId?: string;
+  forcedTab?: "tree" | "material" | "io" | "pack";
   cadDoc: CadDocument;
   materials: PrintMaterialSpec[];
   printers: PrinterProfileSpec[];
@@ -61,11 +66,13 @@ interface CadStudioPanelProps {
     height_mm: number;
     invert: boolean;
   }) => void;
-  onExportCad: (fmt: "3mf" | "stl" | "glb") => void;
+  onExportCad: (fmt: "3mf" | "stl" | "glb" | "step") => void;
   onExportPrototypeZip?: () => void;
 }
 
 export function CadStudioPanel({
+  projectId,
+  forcedTab,
   cadDoc,
   materials,
   printers,
@@ -86,7 +93,13 @@ export function CadStudioPanel({
   onExportCad,
   onExportPrototypeZip,
 }: CadStudioPanelProps): React.JSX.Element {
-  const [tab, setTab] = useState<"tree" | "material" | "io" | "pack">("tree");
+  const [tab, setTab] = useState<"tree" | "material" | "io" | "pack">(forcedTab || "tree");
+
+  useEffect(() => {
+    if (forcedTab) {
+      setTab(forcedTab);
+    }
+  }, [forcedTab]);
   const [importOp, setImportOp] = useState<CadBooleanOp>("join");
   const [photoOp, setPhotoOp] = useState<CadBooleanOp>("join");
   const [photoName, setPhotoName] = useState("Custom Logo Relief");
@@ -820,6 +833,15 @@ export function CadStudioPanel({
               >
                 <Download className="h-3 w-3" /> Export .GLB
               </Button>
+              <Button
+                size="sm"
+                variant="sky"
+                disabled={busy !== null || cadDoc.features.length === 0}
+                onClick={() => onExportCad("step")}
+                className="h-7 font-mono text-[10px]"
+              >
+                <Download className="h-3 w-3" /> .STEP (CNC/CAD)
+              </Button>
             </div>
           </div>
 
@@ -911,35 +933,48 @@ export function CadStudioPanel({
             </div>
           ) : (
             <>
-              {/* Top Action Bar: 1-Click Complete Maker Release Pack (.ZIP) */}
+              {/* Top Action Bar: 1-Click Complete Maker Release Pack (.ZIP) + 1:1 Fit Template (.SVG) */}
               <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-eigenia-sky/40 bg-eigenia-sky/10 p-2.5">
                 <div className="font-mono text-[10px]">
                   <div className="font-bold text-white">
                     Complete Open-Source Hardware Prototype Pack (.ZIP)
                   </div>
                   <div className="text-eigenia-muted">
-                    Includes .3MF + .STL + firmware.py + bom.csv + wire_cut_list.csv + ASSEMBLY_AND_BRINGUP.md
+                    Includes .3MF + .STL + .STEP + 1:1 SVG + firmware + bom.csv + wire_cut_list.csv + ASSEMBLY_AND_BRINGUP.md
                   </div>
                 </div>
-                {onExportPrototypeZip && (
-                  <Button
-                    size="sm"
-                    variant="default"
-                    disabled={busy !== null}
-                    onClick={onExportPrototypeZip}
-                    className="font-mono text-[10px]"
-                  >
-                    {busy === "zip" ? (
-                      <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                    ) : (
-                      <Download className="h-3.5 w-3.5" />
-                    )}
-                    Download Build Pack (.ZIP)
-                  </Button>
-                )}
+                <div className="flex flex-wrap items-center gap-1.5">
+                  {projectId && (
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      onClick={() => window.open(getMountingTemplateSvgUrl(projectId), "_blank", "noopener,noreferrer")}
+                      className="font-mono text-[10px] cursor-pointer"
+                    >
+                      <FileCode2 className="h-3.5 w-3.5 text-eigenia-sky" />
+                      1:1 Fit Template (.SVG)
+                    </Button>
+                  )}
+                  {onExportPrototypeZip && (
+                    <Button
+                      size="sm"
+                      variant="default"
+                      disabled={busy !== null}
+                      onClick={onExportPrototypeZip}
+                      className="font-mono text-[10px] cursor-pointer"
+                    >
+                      {busy === "zip" ? (
+                        <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                      ) : (
+                        <Download className="h-3.5 w-3.5" />
+                      )}
+                      Download Build Pack (.ZIP)
+                    </Button>
+                  )}
+                </div>
               </div>
 
-              {/* Power Budget + 125% PSU Headroom */}
+              {/* Power Budget + 125% PSU Headroom + Battery Runtime */}
               <div className="space-y-1.5 rounded-lg border border-white/10 bg-eigenia-shell p-2.5 font-mono text-[10px]">
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <span className="font-bold text-white">
@@ -950,6 +985,32 @@ export function CadStudioPanel({
                     PSU ≥ {prototypeSummary.power_budget.recommended_psu_ma} mA (125%)
                   </Badge>
                 </div>
+                {(prototypeSummary.power_budget.battery_mah || 0) > 0 && (
+                  <div className="flex flex-wrap items-center justify-between gap-2 rounded border border-emerald-500/30 bg-emerald-950/30 px-2 py-1 text-emerald-200">
+                    <span className="flex items-center gap-1.5">
+                      <BatteryCharging className="h-3.5 w-3.5 shrink-0 text-emerald-400" />
+                      <span className="font-semibold">
+                        {prototypeSummary.power_budget.battery_pack_name || "Battery Pack"} (
+                        {prototypeSummary.power_budget.battery_mah} mAh)
+                      </span>
+                    </span>
+                    <span>
+                      Est. Runtime:{" "}
+                      <b>
+                        {prototypeSummary.power_budget.estimated_runtime_typical_hr != null
+                          ? `${prototypeSummary.power_budget.estimated_runtime_typical_hr} hr`
+                          : "—"}
+                      </b>{" "}
+                      typical ·{" "}
+                      <b>
+                        {prototypeSummary.power_budget.estimated_runtime_peak_hr != null
+                          ? `${prototypeSummary.power_budget.estimated_runtime_peak_hr} hr`
+                          : "—"}
+                      </b>{" "}
+                      peak
+                    </span>
+                  </div>
+                )}
                 {prototypeSummary.power_budget.warnings.map((w, i) => (
                   <div key={`pw_${i}`} className="flex items-start gap-1.5 text-amber-300">
                     <AlertTriangle className="mt-0.5 h-3 w-3 shrink-0" />

@@ -5,6 +5,7 @@ import {
   Activity,
   AlertTriangle,
   Bot,
+  Box,
   Cable,
   CheckCircle2,
   Code2,
@@ -12,6 +13,7 @@ import {
   GripVertical,
   HelpCircle,
   Loader2,
+  Package,
   PanelLeftClose,
   PanelLeftOpen,
   PanelRightClose,
@@ -20,15 +22,18 @@ import {
   Plus,
   Redo2,
   RefreshCw,
+  Ruler,
   Save,
   Scissors,
   Send,
   Sparkles,
+  Terminal,
   Trash2,
   Undo2,
   Volume2,
   VolumeX,
   Wand2,
+  X,
   Zap,
 } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
@@ -44,6 +49,11 @@ import { ComponentToolbar } from "@/components/microbit/ComponentToolbar";
 import { ElectronicSchematicView } from "@/components/microbit/ElectronicSchematicView";
 import { CadStudioPanel } from "@/components/microbit/CadStudioPanel";
 import { VirtualSensorWorkbench } from "@/components/microbit/VirtualSensorWorkbench";
+import {
+  StudioStageRail,
+  type BottomWorkbenchTab,
+  type StudioStageId,
+} from "@/components/microbit/StudioStageRail";
 import {
   addPhotoCadFeature,
   autoClearCadCollisions,
@@ -209,8 +219,17 @@ export function MicrobitLabStudio(): React.JSX.Element {
   const [infoAccId, setInfoAccId] = useState<string | null>(null);
 
   // 4-View Full-Bleed CAD & Print Plate Studio State
+  const [activeStage, setActiveStage] = useState<StudioStageId>("concept");
+  const [bottomTab, setBottomTab] = useState<BottomWorkbenchTab>("cad");
   const [viewMode, setViewMode] = useState<"physical" | "schematic" | "structure" | "plate">("physical");
   const [renderMode, setRenderMode] = useState<RenderMaterialMode>("solid");
+  const [caliperMode, setCaliperMode] = useState<boolean>(false);
+  const [caliperMeasurement, setCaliperMeasurement] = useState<{
+    distMm: number;
+    dxMm: number;
+    dyMm: number;
+    dzMm: number;
+  } | null>(null);
   const [snapMm, setSnapMm] = useState<number>(2.54);
   const [sectionAxis, setSectionAxis] = useState<"none" | "x" | "y" | "z">("none");
   const [sectionPosMm, setSectionPosMm] = useState<number>(18);
@@ -338,13 +357,54 @@ export function MicrobitLabStudio(): React.JSX.Element {
   const handleMoveAttachment = useCallback(
     async (attId: string, positionMm: [number, number, number], rotationDeg: [number, number, number]) => {
       if (!project) return;
+      const oldAtt = project.attachments.find((a) => a.id === attId);
+      const oldPos = oldAtt?.position_mm || [0, -34, 4];
+      const dx = Math.round((positionMm[0] - oldPos[0]) * 100) / 100;
+      const dy = Math.round((positionMm[1] - oldPos[1]) * 100) / 100;
+
       const nextAtts = project.attachments.map((a) =>
         a.id === attId ? { ...a, position_mm: positionMm, rotation_deg: rotationDeg } : a
       );
-      setProject({ ...project, attachments: nextAtts });
+
+      // Parametric Port Cutout Auto-Tracking: shift linked CAD features by (dx, dy)
+      let nextCadDoc: CadDocument | undefined = undefined;
+      if (
+        project.cad_document?.features &&
+        (dx !== 0 || dy !== 0) &&
+        project.cad_document.features.some((f) => f.linked_attachment_id === attId)
+      ) {
+        nextCadDoc = {
+          ...project.cad_document,
+          features: project.cad_document.features.map((f) =>
+            f.linked_attachment_id === attId
+              ? {
+                  ...f,
+                  position_mm: [
+                    Math.round((f.position_mm[0] + dx) * 10) / 10,
+                    Math.round((f.position_mm[1] + dy) * 10) / 10,
+                    f.position_mm[2],
+                  ] as [number, number, number],
+                }
+              : f
+          ),
+        };
+      }
+
+      setProject({
+        ...project,
+        attachments: nextAtts,
+        ...(nextCadDoc ? { cad_document: nextCadDoc } : {}),
+      });
+
       try {
-        const res = await updateMicrobitProject(project.id, { attachments: nextAtts });
+        const res = await updateMicrobitProject(
+          project.id,
+          nextCadDoc ? { attachments: nextAtts, cad_document: nextCadDoc } : { attachments: nextAtts }
+        );
         setProject(res.project);
+        if (nextCadDoc) {
+          setCadRev((r) => r + 1);
+        }
       } catch (err) {
         setError(err instanceof Error ? err.message : "Failed to save part placement.");
       }
@@ -417,15 +477,20 @@ export function MicrobitLabStudio(): React.JSX.Element {
     setNotice("Redid design change.");
   }, [project, redoStack]);
 
-  // Keyboard shortcuts: Cmd/Ctrl+Z (Undo), Cmd/Ctrl+Shift+Z (Redo)
+  // Keyboard shortcuts: Cmd/Ctrl+Z (Undo), Cmd/Ctrl+Shift+Z (Redo), I (Caliper toggle)
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
+      const tag = (e.target as HTMLElement | null)?.tagName?.toLowerCase();
+      if (tag === "input" || tag === "textarea" || tag === "select") return;
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "z") {
-        const tag = (e.target as HTMLElement | null)?.tagName?.toLowerCase();
-        if (tag === "input" || tag === "textarea") return;
         e.preventDefault();
         if (e.shiftKey) void handleRedo();
         else void handleUndo();
+        return;
+      }
+      if (!e.metaKey && !e.ctrlKey && !e.altKey && e.key.toLowerCase() === "i") {
+        e.preventDefault();
+        setCaliperMode((v) => !v);
       }
     };
     window.addEventListener("keydown", onKey);
@@ -530,7 +595,7 @@ export function MicrobitLabStudio(): React.JSX.Element {
   );
 
   const handleExportCad = useCallback(
-    async (fmt: "3mf" | "stl" | "glb") => {
+    async (fmt: "3mf" | "stl" | "glb" | "step") => {
       if (!project) return;
       setBusy("stl");
       setError(null);
@@ -933,9 +998,17 @@ export function MicrobitLabStudio(): React.JSX.Element {
   const activeBoardProfile = catalog.boards?.[activeBoardId] || catalog.board;
   const activePins = activeBoardProfile.pins || catalog.pins;
   const selectedPin = activePins.find((p) => p.id === selectedPinId) || activePins[0];
+  const readinessAny = prototypeSummary?.readiness as
+    | (PrototypeSummary["readiness"] & { stale_enclosure?: boolean })
+    | undefined;
+  const isStaleEnclosure = Boolean(
+    readinessAny?.stale_enclosure || (readinessAny?.impact_alerts?.length ?? 0) > 0
+  );
+  const readinessGates = prototypeSummary?.readiness?.gates || [];
+  const passedGatesCount = readinessGates.filter((g) => g.status === "pass").length;
 
   return (
-    <div className="space-y-4">
+    <div className="space-y-3">
       {/* Top Project & Hardware Command Bar */}
       <Card className="border-white/10 bg-slate-950/90">
         <CardContent className="flex flex-wrap items-center justify-between gap-3 p-3.5">
@@ -1037,6 +1110,21 @@ export function MicrobitLabStudio(): React.JSX.Element {
           </div>
         </CardContent>
       </Card>
+
+      {/* 5-Stage Guided Pipeline Rail */}
+      <StudioStageRail
+        activeStage={activeStage}
+        attachmentsCount={project.attachments.length}
+        wiringOk={Boolean(project.wiring?.ok)}
+        simRulesCount={(project.sim_rules || []).length}
+        cadFeaturesCount={(project.cad_document?.features || []).length}
+        prototypeSummary={prototypeSummary}
+        onSelectStage={({ id, viewMode: nextView, workbenchTab }) => {
+          setActiveStage(id);
+          setViewMode(nextView);
+          setBottomTab(workbenchTab);
+        }}
+      />
 
       {(busy || error || notice) && (
         <div
@@ -1238,6 +1326,25 @@ export function MicrobitLabStudio(): React.JSX.Element {
                     >
                       Wires: {showWires ? "ON" : "OFF"}
                     </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setCaliperMode((v) => {
+                          if (v) setCaliperMeasurement(null);
+                          return !v;
+                        });
+                      }}
+                      title="Toggle 3D Caliper Measure Tool (Shortcut: I)"
+                      className={cn(
+                        "flex items-center gap-1 rounded border px-2 py-0.5 uppercase transition cursor-pointer",
+                        caliperMode
+                          ? "border-cyan-400 bg-cyan-500/20 text-cyan-200"
+                          : "border-white/10 text-eigenia-muted hover:text-white"
+                      )}
+                    >
+                      <Ruler className="h-3 w-3" />
+                      Caliper (I)
+                    </button>
 
                     {/* 3D Section-Cut Plane Selector */}
                     <span className="ml-1 flex items-center gap-1 text-eigenia-muted">
@@ -1387,6 +1494,8 @@ export function MicrobitLabStudio(): React.JSX.Element {
                     ledIcon={simLedIcon}
                     simServoAngle={simServoAngle}
                     simNeopixelHex={simNeopixelHex}
+                    caliperMode={caliperMode}
+                    onCaliperChange={(m) => setCaliperMeasurement(m)}
                     onSelectPin={(pid) => setSelectedPinId(pid)}
                     onSelectAttachment={(id) => setSelectedAttachmentId(id)}
                     onMoveAttachment={(id, pos, rot) => void handleMoveAttachment(id, pos, rot)}
@@ -1394,6 +1503,76 @@ export function MicrobitLabStudio(): React.JSX.Element {
                     onMoveCadFeature={(id, pos) => handleMoveCadFeature(id, pos)}
                     onVirtualTrigger={handleVirtualTrigger}
                   />
+
+                  {/* Floating Inline HUD Overlay: Caliper Measurement & Live Collision / Stale-Enclosure Alerts */}
+                  <div className="pointer-events-none absolute left-2.5 right-2.5 top-2.5 z-10 flex flex-wrap items-start justify-between gap-2">
+                    {caliperMode && (
+                      <div className="pointer-events-auto flex items-center gap-2 rounded-full border border-cyan-400/50 bg-slate-950/85 px-3 py-1 font-mono text-[11px] text-cyan-100 shadow-lg backdrop-blur-md">
+                        <Ruler className="h-3.5 w-3.5 shrink-0 text-cyan-400" />
+                        {caliperMeasurement ? (
+                          <span>
+                            Dist: <b>{caliperMeasurement.distMm.toFixed(1)} mm</b> · ΔX{" "}
+                            {caliperMeasurement.dxMm.toFixed(1)} · ΔY {caliperMeasurement.dyMm.toFixed(1)} · ΔZ{" "}
+                            {caliperMeasurement.dzMm.toFixed(1)}
+                          </span>
+                        ) : (
+                          <span className="text-cyan-200/90">
+                            Caliper active — click 2 surfaces to measure
+                          </span>
+                        )}
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setCaliperMeasurement(null);
+                            setCaliperMode(false);
+                          }}
+                          className="ml-1 rounded-full border border-white/15 bg-white/5 px-1.5 py-0.5 text-[10px] text-slate-300 hover:bg-white/15 hover:text-white cursor-pointer"
+                          title="Clear measurement & exit Caliper"
+                        >
+                          <span className="flex items-center gap-0.5">
+                            <X className="h-2.5 w-2.5" /> Clear
+                          </span>
+                        </button>
+                      </div>
+                    )}
+
+                    {((collisionReport && !collisionReport.ok) || isStaleEnclosure) && (
+                      <div className="pointer-events-auto ml-auto flex flex-wrap items-center gap-1.5">
+                        {collisionReport && !collisionReport.ok && (
+                          <div className="flex items-center gap-2 rounded-full border border-rose-500/60 bg-rose-950/85 px-3 py-1 font-mono text-[10px] text-rose-100 shadow-lg backdrop-blur-md">
+                            <AlertTriangle className="h-3.5 w-3.5 shrink-0 text-rose-400" />
+                            <span>
+                              {collisionReport.collision_count} Collision(s) ({collisionReport.total_overlap_mm3} mm³)
+                            </span>
+                            <Button
+                              size="sm"
+                              variant="secondary"
+                              disabled={busy === "auto_clear"}
+                              onClick={() => void handleAutoClearCollisions()}
+                              className="h-5 rounded-full bg-rose-600 px-2 font-mono text-[10px] text-white hover:bg-rose-500 cursor-pointer"
+                            >
+                              {busy === "auto_clear" ? "Carving..." : "Auto-Clear"}
+                            </Button>
+                          </div>
+                        )}
+                        {isStaleEnclosure && (
+                          <div className="flex items-center gap-2 rounded-full border border-amber-500/60 bg-amber-950/85 px-3 py-1 font-mono text-[10px] text-amber-100 shadow-lg backdrop-blur-md">
+                            <AlertTriangle className="h-3.5 w-3.5 shrink-0 text-amber-400" />
+                            <span>Enclosure out of sync with parts</span>
+                            <Button
+                              size="sm"
+                              variant="sky"
+                              disabled={busy === "procase"}
+                              onClick={() => void handleBuildProCase()}
+                              className="h-5 rounded-full px-2 font-mono text-[10px] cursor-pointer"
+                            >
+                              {busy === "procase" ? "Building..." : "Rebuild Case"}
+                            </Button>
+                          </div>
+                        )}
+                      </div>
+                    )}
+                  </div>
                   {selectedAttachmentId && (() => {
                     const selAtt = project.attachments.find((a) => a.id === selectedAttachmentId);
                     if (!selAtt) return null;
@@ -1457,138 +1636,354 @@ export function MicrobitLabStudio(): React.JSX.Element {
                 </div>
               )}
 
-              {/* Virtual Event Simulator Test Bar */}
-              <div className="space-y-2 border-t border-white/10 bg-slate-900/70 p-3">
-                <div className="flex flex-wrap items-center gap-1.5">
-                  <span className="text-[10px] font-semibold uppercase tracking-wider text-slate-400">
-                    Test in 3D:
-                  </span>
-                  {(
-                    [
-                      { id: "button_a", label: "Btn A (Left)" },
-                      { id: "button_b", label: "Btn B (Right)" },
-                      { id: "logo_touch", label: "Logo" },
-                      { id: "lift", label: "Lift Up" },
-                      { id: "shake", label: "Shake" },
-                      { id: "touch_pad", label: "Hiwonder Touch" },
-                      { id: "ultrasonic_near", label: "Ultrasonic <20cm" },
-                      { id: "temp_high", label: "Temp High" },
-                    ] as Array<{ id: MicrobitTrigger; label: string }>
-                  ).map((t) => {
-                    const hasRule = (project.sim_rules || []).some((r) => r.trigger === t.id);
-                    return (
-                      <Button
-                        key={t.id}
-                        size="sm"
-                        variant={hasRule ? "default" : "outline"}
-                        onClick={() => handleVirtualTrigger(t.id)}
-                        className={cn(
-                          "h-6 px-2 text-[10px] cursor-pointer",
-                          hasRule && "bg-cyan-600/80 text-white hover:bg-cyan-500"
-                        )}
-                      >
-                        {t.label}
-                      </Button>
-                    );
-                  })}
+              {/* Compact Virtual Event Quick Strip — always visible in Physical 3D mode */}
+              {viewMode === "physical" && (
+                <div className="space-y-1.5 border-t border-white/10 bg-slate-900/70 px-3 py-2">
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <span className="text-[10px] font-semibold uppercase tracking-wider text-slate-400">
+                      Test in 3D:
+                    </span>
+                    {(
+                      [
+                        { id: "button_a", label: "Btn A" },
+                        { id: "button_b", label: "Btn B" },
+                        { id: "logo_touch", label: "Logo" },
+                        { id: "lift", label: "Lift Up" },
+                        { id: "shake", label: "Shake" },
+                        { id: "touch_pad", label: "Touch" },
+                        { id: "ultrasonic_near", label: "Ultrasonic <20cm" },
+                        { id: "temp_high", label: "Temp High" },
+                      ] as Array<{ id: MicrobitTrigger; label: string }>
+                    ).map((t) => {
+                      const hasRule = (project.sim_rules || []).some((r) => r.trigger === t.id);
+                      return (
+                        <Button
+                          key={t.id}
+                          size="sm"
+                          variant={hasRule ? "default" : "outline"}
+                          onClick={() => handleVirtualTrigger(t.id)}
+                          className={cn(
+                            "h-6 px-2 text-[10px] cursor-pointer",
+                            hasRule && "bg-cyan-600/80 text-white hover:bg-cyan-500"
+                          )}
+                        >
+                          {t.label}
+                        </Button>
+                      );
+                    })}
+                  </div>
+                  <div className="rounded-md border border-cyan-500/25 bg-slate-950/80 px-2.5 py-1 font-mono text-[10px] text-cyan-200">
+                    {simLastEvent}
+                  </div>
                 </div>
-                <div className="rounded-md border border-cyan-500/25 bg-slate-950/80 px-2.5 py-1.5 font-mono text-[11px] text-cyan-200">
-                  {simLastEvent}
-                </div>
-              </div>
+              )}
             </CardContent>
           </Card>
 
-          {/* Pro CSG Boolean CAD & 3D-Printing Engineering Studio */}
-          {project.cad_document && (
-            <CadStudioPanel
-              cadDoc={project.cad_document}
-              materials={cadMaterials}
-              printers={cadPrinters}
-              dfm={cadDfm}
-              prototypeSummary={prototypeSummary}
-              collisionReport={collisionReport}
-              selectedFeatureId={selectedCadFeatureId}
-              showOverhangHeatmap={showOverhangHeatmap}
-              busy={busy}
-              onSelectFeature={(id) => setSelectedCadFeatureId(id)}
-              onUpdateCadDoc={handleUpdateCadDoc}
-              onToggleOverhangHeatmap={() => setShowOverhangHeatmap((v) => !v)}
-              onCheckCollisions={() => void handleCheckCollisions()}
-              onAutoClearCollisions={() => void handleAutoClearCollisions()}
-              onBuildProCase={() => void handleBuildProCase()}
-              onImportMesh={(f, op) => void handleImportCadMesh(f, op)}
-              onAddPhotoFeature={(p) => void handleAddPhotoCadFeature(p)}
-              onExportCad={(fmt) => void handleExportCad(fmt)}
-              onExportPrototypeZip={() => void handleExportPrototypeZip()}
-            />
-          )}
-
-          {/* Virtual Sensor Sliders, Pin Logic & Live USB Serial Telemetry Plotter */}
-          <VirtualSensorWorkbench
-            attachments={project.attachments}
-            pins={activePins}
-            simServoAngle={simServoAngle}
-            simNeopixelHex={simNeopixelHex}
-            liveSensors={liveSensors}
-            hwConnected={Boolean(hwStatus?.connected)}
-            consoleLog={consoleLog}
-            onChangeServoAngle={(deg) => setSimServoAngle(deg)}
-            onVirtualTrigger={handleVirtualTrigger}
-            onPollHardwareSensors={() => {
-              void readMicrobitSensors()
-                .then((res) => {
-                  setLiveSensors(res.sensors);
-                  setConsoleLog(
-                    `[USB TELEMETRY] Accel=(${res.sensors.ax}, ${res.sensors.ay}, ${res.sensors.az}) mg | Temp=${res.sensors.temp_c}°C | Light=${res.sensors.light}/255 | Sound=${res.sensors.sound}/255`
-                  );
-                })
-                .catch((err) =>
-                  setConsoleLog(`[USB READ ERR] ${err instanceof Error ? err.message : "Read failed"}`)
-                );
-            }}
-            onRunSelfTest={() => void handleSelfTest()}
-            onClearConsole={() => setConsoleLog("")}
-          />
-
-          {/* Pinout Schematic Inspector */}
-          <Card className="border-white/10 bg-slate-950/90">
-            <CardHeader className="pb-2">
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <CardTitle className="text-xs font-semibold text-amber-300">
-                  Pin Schematic — {selectedPin.label}
-                </CardTitle>
-                <div className="flex flex-wrap gap-1">
-                  {activePins.map((p) => (
+          {/* Unified 4-Tab Bottom Workbench Drawer */}
+          <Card className="overflow-hidden border-white/10 bg-slate-950/90">
+            <CardHeader className="border-b border-white/10 px-3 py-2">
+              <div className="grid grid-cols-2 gap-1 sm:grid-cols-4">
+                {(
+                  [
+                    { id: "cad", label: "CAD Studio", icon: Box },
+                    { id: "sim", label: "Sim & Serial", icon: Terminal },
+                    { id: "code", label: "Code, Pins & Deploy", icon: Code2 },
+                    { id: "pack", label: "Prototype Pack", icon: Package },
+                  ] as Array<{
+                    id: BottomWorkbenchTab;
+                    label: string;
+                    icon: React.ComponentType<{ className?: string }>;
+                  }>
+                ).map((t) => {
+                  const Icon = t.icon;
+                  const active = bottomTab === t.id;
+                  return (
                     <button
-                      key={p.id}
+                      key={t.id}
                       type="button"
-                      onClick={() => setSelectedPinId(p.id)}
+                      onClick={() => setBottomTab(t.id)}
                       className={cn(
-                        "rounded border px-1.5 py-0.5 font-mono text-[10px] cursor-pointer",
-                        p.id === selectedPinId
-                          ? "border-cyan-400 bg-cyan-950/70 text-cyan-200"
-                          : "border-white/10 bg-slate-900 text-slate-400 hover:text-slate-200"
+                        "flex items-center justify-center gap-1.5 rounded-lg border px-2.5 py-1.5 font-mono text-[10px] font-semibold transition-all duration-200 cursor-pointer",
+                        active
+                          ? "border-eigenia-orange/80 bg-eigenia-orange text-black shadow-sm"
+                          : "border-white/10 bg-slate-900/70 text-slate-300 hover:border-white/25 hover:text-white"
                       )}
                     >
-                      {p.id}
+                      <Icon className="h-3.5 w-3.5 shrink-0" />
+                      <span className="truncate">{t.label}</span>
+                      {t.id === "pack" && readinessGates.length > 0 && (
+                        <Badge
+                          variant={
+                            prototypeSummary?.readiness?.overall === "pass"
+                              ? "sky"
+                              : prototypeSummary?.readiness?.overall === "warn"
+                                ? "amber"
+                                : "fault"
+                          }
+                          className="ml-0.5 px-1.5 py-0 text-[9px]"
+                        >
+                          {passedGatesCount}/{readinessGates.length}
+                        </Badge>
+                      )}
                     </button>
-                  ))}
-                </div>
+                  );
+                })}
               </div>
             </CardHeader>
-            <CardContent className="space-y-1.5 text-xs">
-              <div className="flex flex-wrap gap-1.5">
-                <Badge variant="sky" className="font-mono text-[10px]">
-                  {selectedPin.voltage} · Max {selectedPin.max_ma}mA
-                </Badge>
-                {selectedPin.capabilities.map((cap) => (
-                  <Badge key={cap} variant="neutral" className="text-[10px]">
-                    {cap}
-                  </Badge>
-                ))}
-              </div>
-              <p className="text-[11px] text-slate-300">{selectedPin.notes}</p>
+
+            <CardContent className="p-3">
+              {/* TAB 1: CAD STUDIO (Tabs 1-3) */}
+              {bottomTab === "cad" && project.cad_document && (
+                <CadStudioPanel
+                  projectId={project.id}
+                  forcedTab="tree"
+                  cadDoc={project.cad_document}
+                  materials={cadMaterials}
+                  printers={cadPrinters}
+                  dfm={cadDfm}
+                  prototypeSummary={prototypeSummary}
+                  collisionReport={collisionReport}
+                  selectedFeatureId={selectedCadFeatureId}
+                  showOverhangHeatmap={showOverhangHeatmap}
+                  busy={busy}
+                  onSelectFeature={(id) => setSelectedCadFeatureId(id)}
+                  onUpdateCadDoc={handleUpdateCadDoc}
+                  onToggleOverhangHeatmap={() => setShowOverhangHeatmap((v) => !v)}
+                  onCheckCollisions={() => void handleCheckCollisions()}
+                  onAutoClearCollisions={() => void handleAutoClearCollisions()}
+                  onBuildProCase={() => void handleBuildProCase()}
+                  onImportMesh={(f, op) => void handleImportCadMesh(f, op)}
+                  onAddPhotoFeature={(p) => void handleAddPhotoCadFeature(p)}
+                  onExportCad={(fmt) => void handleExportCad(fmt)}
+                  onExportPrototypeZip={() => void handleExportPrototypeZip()}
+                />
+              )}
+
+              {/* TAB 2: SIM & SERIAL (TEST IN 3D triggers + VirtualSensorWorkbench) */}
+              {bottomTab === "sim" && (
+                <div className="space-y-3">
+                  <div className="space-y-2 rounded-lg border border-white/10 bg-slate-900/70 p-2.5">
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <span className="text-[10px] font-semibold uppercase tracking-wider text-slate-400">
+                        Test in 3D Triggers:
+                      </span>
+                      {(
+                        [
+                          { id: "button_a", label: "Btn A (Left)" },
+                          { id: "button_b", label: "Btn B (Right)" },
+                          { id: "logo_touch", label: "Logo" },
+                          { id: "lift", label: "Lift Up" },
+                          { id: "shake", label: "Shake" },
+                          { id: "touch_pad", label: "Hiwonder Touch" },
+                          { id: "ultrasonic_near", label: "Ultrasonic <20cm" },
+                          { id: "temp_high", label: "Temp High" },
+                        ] as Array<{ id: MicrobitTrigger; label: string }>
+                      ).map((t) => {
+                        const hasRule = (project.sim_rules || []).some((r) => r.trigger === t.id);
+                        return (
+                          <Button
+                            key={t.id}
+                            size="sm"
+                            variant={hasRule ? "default" : "outline"}
+                            onClick={() => handleVirtualTrigger(t.id)}
+                            className={cn(
+                              "h-6 px-2 text-[10px] cursor-pointer",
+                              hasRule && "bg-cyan-600/80 text-white hover:bg-cyan-500"
+                            )}
+                          >
+                            {t.label}
+                          </Button>
+                        );
+                      })}
+                    </div>
+                    <div className="rounded-md border border-cyan-500/25 bg-slate-950/80 px-2.5 py-1.5 font-mono text-[11px] text-cyan-200">
+                      {simLastEvent}
+                    </div>
+                  </div>
+
+                  <VirtualSensorWorkbench
+                    attachments={project.attachments}
+                    pins={activePins}
+                    simServoAngle={simServoAngle}
+                    simNeopixelHex={simNeopixelHex}
+                    liveSensors={liveSensors}
+                    hwConnected={Boolean(hwStatus?.connected)}
+                    consoleLog={consoleLog}
+                    onChangeServoAngle={(deg) => setSimServoAngle(deg)}
+                    onVirtualTrigger={handleVirtualTrigger}
+                    onPollHardwareSensors={() => {
+                      void readMicrobitSensors()
+                        .then((res) => {
+                          setLiveSensors(res.sensors);
+                          setConsoleLog(
+                            `[USB TELEMETRY] Accel=(${res.sensors.ax}, ${res.sensors.ay}, ${res.sensors.az}) mg | Temp=${res.sensors.temp_c}°C | Light=${res.sensors.light}/255 | Sound=${res.sensors.sound}/255`
+                          );
+                        })
+                        .catch((err) =>
+                          setConsoleLog(`[USB READ ERR] ${err instanceof Error ? err.message : "Read failed"}`)
+                        );
+                    }}
+                    onRunSelfTest={() => void handleSelfTest()}
+                    onClearConsole={() => setConsoleLog("")}
+                  />
+                </div>
+              )}
+
+              {/* TAB 3: CODE, PINS & DEPLOY (Pin Schematic Inspector + Code Editor + Save/Auto-Gen/Deploy + Wiring Steps) */}
+              {bottomTab === "code" && (
+                <div className="space-y-3">
+                  {/* Pin Schematic Inspector */}
+                  <div className="space-y-2 rounded-lg border border-white/10 bg-slate-900/60 p-3">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <span className="text-xs font-semibold text-amber-300">
+                        Pin Schematic — {selectedPin.label}
+                      </span>
+                      <div className="flex flex-wrap gap-1">
+                        {activePins.map((p) => (
+                          <button
+                            key={p.id}
+                            type="button"
+                            onClick={() => setSelectedPinId(p.id)}
+                            className={cn(
+                              "rounded border px-1.5 py-0.5 font-mono text-[10px] cursor-pointer",
+                              p.id === selectedPinId
+                                ? "border-cyan-400 bg-cyan-950/70 text-cyan-200"
+                                : "border-white/10 bg-slate-900 text-slate-400 hover:text-slate-200"
+                            )}
+                          >
+                            {p.id}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                    <div className="flex flex-wrap gap-1.5">
+                      <Badge variant="sky" className="font-mono text-[10px]">
+                        {selectedPin.voltage} · Max {selectedPin.max_ma}mA
+                      </Badge>
+                      {selectedPin.capabilities.map((cap) => (
+                        <Badge key={cap} variant="neutral" className="text-[10px]">
+                          {cap}
+                        </Badge>
+                      ))}
+                    </div>
+                    <p className="text-[11px] text-slate-300">{selectedPin.notes}</p>
+                  </div>
+
+                  {/* Firmware Code Editor + Save / Auto-Gen / Deploy */}
+                  <div className="space-y-2 rounded-lg border border-white/10 bg-slate-900/60 p-3">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <span className="flex items-center gap-1.5 text-xs font-semibold text-cyan-300">
+                        <Code2 className="h-3.5 w-3.5" />
+                        Firmware Code ({activeBoardProfile.language})
+                      </span>
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <Button
+                          size="sm"
+                          variant="outline"
+                          disabled={Boolean(busy)}
+                          onClick={() => void handleGenerateCode()}
+                          className="h-7 gap-1 border-cyan-500/40 text-[11px] text-cyan-200 cursor-pointer"
+                        >
+                          <Wand2 className="h-3 w-3" /> Auto-Gen
+                        </Button>
+                        <Button
+                          size="sm"
+                          variant="secondary"
+                          disabled={Boolean(busy)}
+                          onClick={async () => {
+                            const res = await updateMicrobitProject(project.id, { code: codeDraft });
+                            setProject(res.project);
+                            setNotice("Saved firmware code.");
+                          }}
+                          className="h-7 gap-1 text-[11px] cursor-pointer"
+                        >
+                          <Save className="h-3 w-3" /> Save
+                        </Button>
+                        <Button
+                          size="sm"
+                          disabled={Boolean(busy)}
+                          onClick={() => void handleDeploy()}
+                          className="h-7 gap-1 bg-emerald-600 text-[11px] text-white hover:bg-emerald-500 cursor-pointer"
+                        >
+                          {busy ? <Loader2 className="h-3 w-3 animate-spin" /> : <Play className="h-3 w-3" />}
+                          Deploy
+                        </Button>
+                      </div>
+                    </div>
+                    <textarea
+                      value={codeDraft}
+                      onChange={(e) => setCodeDraft(e.target.value)}
+                      spellCheck={false}
+                      rows={10}
+                      className="w-full rounded-lg border border-white/15 bg-slate-950 p-2.5 font-mono text-[11px] leading-relaxed text-emerald-200 focus:border-cyan-400 focus:outline-none"
+                    />
+                  </div>
+
+                  {/* Step-by-Step Physical Wiring Instructions */}
+                  <div className="space-y-1.5 rounded-lg border border-white/10 bg-slate-900/60 p-3">
+                    <div className="flex items-center justify-between">
+                      <span className="flex items-center gap-1.5 text-xs font-semibold text-white">
+                        <Cable className="h-3.5 w-3.5 text-eigenia-sky" />
+                        Wiring Steps ({project.wiring.wiring_steps.length})
+                      </span>
+                      <Badge variant={project.wiring.ok ? "sky" : "fault"}>
+                        {project.wiring.ok ? "WIRING OK" : "CHECK CONFLICTS"}
+                      </Badge>
+                    </div>
+                    {project.wiring.wiring_steps.length === 0 ? (
+                      <p className="text-[11px] text-slate-400">
+                        Attach components from the Part Library to auto-generate pin-to-pin wiring instructions.
+                      </p>
+                    ) : (
+                      <div className="max-h-40 space-y-1 overflow-y-auto pr-1 font-mono text-[10px]">
+                        {project.wiring.wiring_steps.map((ws, idx) => (
+                          <div
+                            key={`ws_${idx}`}
+                            className="flex flex-wrap items-center justify-between gap-2 rounded border border-white/5 bg-slate-950/70 px-2 py-1 text-slate-200"
+                          >
+                            <span className="flex items-center gap-1.5">
+                              <span
+                                className="inline-block h-2 w-2 rounded-full"
+                                style={{ backgroundColor: ws.color }}
+                              />
+                              <b className="text-cyan-300">{ws.accessory}</b>: {ws.from_pin} → {ws.to_pin}
+                            </span>
+                            <span className="text-slate-400">{ws.instruction}</span>
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                </div>
+              )}
+
+              {/* TAB 4: PROTOTYPE PACK (CadStudioPanel focused directly on Tab 4) */}
+              {bottomTab === "pack" && project.cad_document && (
+                <CadStudioPanel
+                  projectId={project.id}
+                  forcedTab="pack"
+                  cadDoc={project.cad_document}
+                  materials={cadMaterials}
+                  printers={cadPrinters}
+                  dfm={cadDfm}
+                  prototypeSummary={prototypeSummary}
+                  collisionReport={collisionReport}
+                  selectedFeatureId={selectedCadFeatureId}
+                  showOverhangHeatmap={showOverhangHeatmap}
+                  busy={busy}
+                  onSelectFeature={(id) => setSelectedCadFeatureId(id)}
+                  onUpdateCadDoc={handleUpdateCadDoc}
+                  onToggleOverhangHeatmap={() => setShowOverhangHeatmap((v) => !v)}
+                  onCheckCollisions={() => void handleCheckCollisions()}
+                  onAutoClearCollisions={() => void handleAutoClearCollisions()}
+                  onBuildProCase={() => void handleBuildProCase()}
+                  onImportMesh={(f, op) => void handleImportCadMesh(f, op)}
+                  onAddPhotoFeature={(p) => void handleAddPhotoCadFeature(p)}
+                  onExportCad={(fmt) => void handleExportCad(fmt)}
+                  onExportPrototypeZip={() => void handleExportPrototypeZip()}
+                />
+              )}
             </CardContent>
           </Card>
         </div>

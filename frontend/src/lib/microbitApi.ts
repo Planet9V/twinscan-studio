@@ -186,6 +186,7 @@ export interface CadFeature {
   mesh_filename?: string | null;
   scale?: number;
   heightmap_b64?: string | null;
+  linked_attachment_id?: string | null;
 }
 
 export interface CadDocument {
@@ -535,7 +536,7 @@ export async function addPhotoCadFeature(
 
 export async function exportProjectCadFile(
   projectId: string,
-  fmt: "3mf" | "stl" | "glb"
+  fmt: "3mf" | "stl" | "glb" | "step"
 ): Promise<{ blob: Blob; filename: string }> {
   const res = await fetch(
     `${API_URL}/api/microbit/projects/${encodeURIComponent(projectId)}/cad/export/${fmt}`,
@@ -548,25 +549,32 @@ export async function exportProjectCadFile(
   return { blob, filename: m ? m[1] : `cad_enclosure.${fmt}` };
 }
 
+export interface PowerBudgetSummary {
+  status: "pass" | "warn" | "fail";
+  rows: Array<{ component: string; rail: string; normal_ma: number; peak_ma: number; basis: string }>;
+  ext_3v3_peak_ma: number;
+  rail_3v3_limit_ma: number;
+  ext_5v_peak_ma: number;
+  rail_5v_limit_ma: number;
+  total_normal_ma: number;
+  total_peak_ma: number;
+  recommended_psu_ma: number;
+  warnings: string[];
+  battery_pack_name?: string | null;
+  battery_mah?: number;
+  estimated_runtime_typical_hr?: number | null;
+  estimated_runtime_peak_hr?: number | null;
+}
+
 export interface PrototypeSummary {
   ok?: boolean;
   readiness: {
     overall: "pass" | "warn" | "fail";
     gates: Array<{ id: string; label: string; status: "pass" | "warn" | "fail"; detail: string }>;
     impact_alerts: string[];
+    stale_enclosure?: boolean;
   };
-  power_budget: {
-    status: "pass" | "warn" | "fail";
-    rows: Array<{ component: string; rail: string; normal_ma: number; peak_ma: number; basis: string }>;
-    ext_3v3_peak_ma: number;
-    rail_3v3_limit_ma: number;
-    ext_5v_peak_ma: number;
-    rail_5v_limit_ma: number;
-    total_normal_ma: number;
-    total_peak_ma: number;
-    recommended_psu_ma: number;
-    warnings: string[];
-  };
+  power_budget: PowerBudgetSummary;
   bom: {
     items: Array<{
       item_id: string;
@@ -612,6 +620,13 @@ export async function exportPrototypePackZip(
   const disp = res.headers.get("Content-Disposition") || "";
   const m = disp.match(/filename="([^"]+)"/);
   return { blob, filename: m ? m[1] : `prototype_pack_${projectId}.zip` };
+}
+
+/**
+ * Returns the URL for downloading the 1:1 SVG mounting drill template for a project.
+ */
+export function getMountingTemplateSvgUrl(projectId: string): string {
+  return `${API_URL}/api/microbit/projects/${encodeURIComponent(projectId)}/prototype/template.svg`;
 }
 
 export async function deleteMicrobitProject(projectId: string): Promise<{ ok: boolean }> {

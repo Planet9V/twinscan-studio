@@ -18,6 +18,7 @@ from src.microbit.bridge import (
     read_microbit_live_sensors,
     resolve_microbit_host,
 )
+from src.microbit import cad_kernel
 from src.microbit.cad_kernel import (
     auto_clear_cad_collisions,
     build_pro_hardware_case_features,
@@ -47,7 +48,11 @@ from src.microbit.enclosure_cad import (
 from src.microbit.interface_rules import evaluate_interface_connection
 from src.microbit.print_materials import HEAT_SET_INSERTS, PRINT_MATERIALS, PRINTER_PROFILES
 from src.microbit.project_store import MicrobitProjectStore
-from src.microbit.prototype_pack import build_prototype_release_zip, build_prototype_summary
+from src.microbit.prototype_pack import (
+    build_prototype_release_zip,
+    build_prototype_summary,
+    generate_mounting_template_svg,
+)
 
 router = APIRouter(prefix="/api/microbit", tags=["microbit"])
 
@@ -551,24 +556,44 @@ async def export_project_cad_file(
     fmt: str,
     plate: bool = True,
 ) -> Response:
-    """Export the evaluated CSG solid as .3mf, .stl, or .glb (with optional shrinkage compensation)."""
+    """Export the evaluated CSG solid as .3mf, .stl, .glb, or .step (with optional shrinkage compensation)."""
     store = _get_store(request)
     proj = store.get_project(project_id)
     if proj is None:
         raise HTTPException(status_code=404, detail="Hardware project not found.")
     clean_fmt = fmt.lower().lstrip(".")
-    if clean_fmt not in {"stl", "3mf", "glb"}:
-        raise HTTPException(status_code=400, detail="Supported formats: stl, 3mf, glb.")
+    if clean_fmt not in {"stl", "3mf", "glb", "step"}:
+        raise HTTPException(status_code=400, detail="Supported formats: stl, 3mf, glb, step.")
     doc = sanitize_cad_document(proj.get("cad_document"))
+    board_id = str(proj.get("board_id") or "microbit_v2")
+    safe_name = "".join(c if c.isalnum() or c in "-_" else "_" for c in str(proj.get("name") or "cad_enclosure"))[:40]
+
+    if clean_fmt == "step":
+        export_step_fn = getattr(cad_kernel, "export_cad_step_bytes", None)
+        if export_step_fn is None:
+            raise HTTPException(status_code=501, detail="STEP export kernel is not available.")
+        try:
+            step_bytes = await asyncio.to_thread(export_step_fn, doc, board_id=board_id)
+        except Exception as exc:
+            sys.stderr.write(f"[api.microbit.cad_export_step] Error: {exc}\n")
+            raise HTTPException(status_code=500, detail=f"STEP export failed: {exc}") from exc
+        return Response(
+            content=step_bytes,
+            media_type="application/step",
+            headers={
+                "Content-Disposition": f'attachment; filename="{safe_name}_{doc["material_id"]}.step"',
+                "Access-Control-Expose-Headers": "Content-Disposition",
+            },
+        )
+
     data, dfm = await asyncio.to_thread(
         export_cad_mesh,
         doc,
-        board_id=str(proj.get("board_id") or "microbit_v2"),
+        board_id=board_id,
         fmt=clean_fmt,
         for_viewport_glb=False,
         print_plate_mode=plate and bool(doc.get("split_lid_enabled")),
     )
-    safe_name = "".join(c if c.isalnum() or c in "-_" else "_" for c in str(proj.get("name") or "cad_enclosure"))[:40]
     return Response(
         content=data,
         media_type="application/octet-stream",
@@ -589,6 +614,24 @@ async def get_project_prototype_summary(request: Request, project_id: str) -> Di
         raise HTTPException(status_code=404, detail="Hardware project not found.")
     summary = await asyncio.to_thread(build_prototype_summary, proj)
     return {"ok": True, **summary}
+
+
+@router.get("/projects/{project_id}/prototype/template.svg")
+async def get_project_mounting_template_svg(request: Request, project_id: str) -> Response:
+    """Download a true 1:1 millimeter-scale SVG drill and mounting fit-check template."""
+    store = _get_store(request)
+    proj = store.get_project(project_id)
+    if proj is None:
+        raise HTTPException(status_code=404, detail="Hardware project not found.")
+    svg_text = await asyncio.to_thread(generate_mounting_template_svg, proj)
+    return Response(
+        content=svg_text,
+        media_type="image/svg+xml",
+        headers={
+            "Content-Disposition": 'attachment; filename="mounting_template_1to1.svg"',
+            "Access-Control-Expose-Headers": "Content-Disposition",
+        },
+    )
 
 
 @router.post("/projects/{project_id}/prototype/export.zip")

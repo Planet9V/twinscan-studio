@@ -14,6 +14,7 @@ import io
 import math
 import os
 import sys
+import tempfile
 import uuid
 import zipfile
 from pathlib import Path
@@ -95,6 +96,8 @@ def sanitize_cad_document(raw: Optional[Dict[str, Any]]) -> Dict[str, Any]:
         sz = item.get("size_mm") or [30.0, 30.0, 15.0]
         pos = item.get("position_mm") or [0.0, 0.0, 0.0]
         rot = item.get("rotation_deg") or [0.0, 0.0, 0.0]
+        linked_att_raw = item.get("linked_attachment_id")
+        linked_attachment_id = str(linked_att_raw).strip() if linked_att_raw else None
         clean_feats.append(
             {
                 "id": str(item.get("id") or f"ft_{uuid.uuid4().hex[:6]}"),
@@ -125,6 +128,7 @@ def sanitize_cad_document(raw: Optional[Dict[str, Any]]) -> Dict[str, Any]:
                 "mesh_filename": item.get("mesh_filename"),
                 "scale": round(max(0.05, min(20.0, float(item.get("scale", 1.0)))), 3),
                 "heightmap_b64": item.get("heightmap_b64"),
+                "linked_attachment_id": linked_attachment_id,
             }
         )
     doc["features"] = clean_feats
@@ -397,6 +401,7 @@ def build_pro_hardware_case_features(
     # Add real sensor cutouts for attached Hiwonder modules (e.g. Ultrasonic twin eyes!)
     for att in attachments:
         acc_id = str(att.get("accessory_id") or "")
+        att_id = str(att.get("id")).strip() if att.get("id") else None
         pos = att.get("position_mm") or [0.0, -34.0, 0.0]
         if acc_id == "hiwonder_ultrasonic_v56":
             for side, dx in (("Left", -12.8), ("Right", 12.8)):
@@ -410,6 +415,7 @@ def build_pro_hardware_case_features(
                         "size_mm": [16.6, 16.6, wall + 6.0],
                         "position_mm": [round(float(pos[0]) + dx, 1), cy - l * 0.5 + wall * 0.5, wall + 9.0],
                         "rotation_deg": [90.0, 0.0, 0.0],
+                        "linked_attachment_id": att_id,
                     }
                 )
         elif acc_id == "hiwonder_temp_hum_v11":
@@ -424,6 +430,7 @@ def build_pro_hardware_case_features(
                     "position_mm": [round(float(pos[0]), 1), cy - l * 0.5 + wall * 0.5, wall + 6.0],
                     "rotation_deg": [0.0, 0.0, 0.0],
                     "slot_count": 4,
+                    "linked_attachment_id": att_id,
                 }
             )
 
@@ -537,14 +544,39 @@ def _export_3mf_bytes(mesh: trimesh.Trimesh, model_name: str = "Eigenia CAD Soli
     return buf.getvalue()
 
 
-def _split_manifold_into_base_and_lid(
+def _extract_split_lid_context(doc: Dict[str, Any]) -> Tuple[float, float, float, List[Tuple[float, float]]]:
+    """Extract wall thickness, corner radius, snap tolerance, and enabled M3 boss XY positions."""
+    mat_spec = get_material(doc.get("material_id"))
+    snap_tol = float(mat_spec.get("snap_tolerance_mm", 0.30))
+    base_shell = next(
+        (f for f in doc.get("features") or [] if f.get("kind") == "shell_enclosure" and f.get("enabled", True)),
+        None,
+    )
+    wall_mm = float(base_shell.get("wall_mm", 2.4)) if base_shell else 2.4
+    corner_rad = float(base_shell.get("corner_radius_mm", 4.0)) if base_shell else 4.0
+    boss_positions_xy: List[Tuple[float, float]] = [
+        (float(f["position_mm"][0]), float(f["position_mm"][1]))
+        for f in doc.get("features") or []
+        if f.get("kind") == "heat_set_boss" and f.get("enabled", True)
+    ]
+    return wall_mm, corner_rad, snap_tol, boss_positions_xy
+
+
+def _split_manifold_parts(
     solid: m3d.Manifold,
     *,
     split_z_mm: float,
-    print_plate_mode: bool = False,
-    lid_explode_mm: float = 0.0,
-) -> m3d.Manifold:
-    """Split a solid horizontally at ``split_z_mm`` into Base + Mating Lid (assembled or flat on Print Plate)."""
+    wall_mm: float = 2.4,
+    corner_radius_mm: float = 4.0,
+    snap_tolerance_mm: float = 0.30,
+    boss_positions_xy: Sequence[Tuple[float, float]] = (),
+) -> Tuple[m3d.Manifold, m3d.Manifold]:
+    """Split a solid at ``split_z_mm`` into ``(base, lid)`` with a stepped registration lip and M3 lid screw holes.
+
+    Adds a 1.6 mm stepped tongue-and-groove mating lip inset by ``wall_mm * 0.45`` with
+    material ``snap_tolerance_mm`` clearance, and drills aligned countersunk M3 through-holes
+    (3.4 mm bore + 6.2 mm countersink on top) into the lid above each enabled heat-set boss.
+    """
     bbox = solid.bounding_box()
     min_x, min_y, min_z, max_x, max_y, max_z = bbox
     w = max(10.0, max_x - min_x)
@@ -565,6 +597,92 @@ def _split_manifold_into_base_and_lid(
     base = solid ^ lower_clip
     lid = solid ^ upper_clip
     if lid.is_empty():
+        return (base if not base.is_empty() else solid), lid
+
+    # Stepped tongue-and-groove mating registration lip (1.6mm tall, inset wall*0.45, clearance=snap_tolerance_mm)
+    wall = max(1.0, float(wall_mm))
+    inset = wall * 0.45
+    tol = max(0.1, min(float(snap_tolerance_mm), max(0.15, wall * 0.25)))
+    lip_h = min(1.6, max(0.4, (max_z - sz) * 0.55))
+    rad = max(0.0, float(corner_radius_mm))
+
+    tongue_w = w - 2.0 * (inset + tol)
+    tongue_l = l - 2.0 * (inset + tol)
+    groove_w = w - 2.0 * inset
+    groove_l = l - 2.0 * inset
+    if tongue_w > 4.0 and tongue_l > 4.0 and lip_h >= 0.4:
+        tongue_box = _rounded_box_manifold(
+            tongue_w,
+            tongue_l,
+            lip_h + 0.1,
+            max(0.0, rad - (inset + tol)),
+        ).translate([cx, cy, sz - 0.1])
+        groove_box = _rounded_box_manifold(
+            groove_w,
+            groove_l,
+            lip_h + tol + 0.1,
+            max(0.0, rad - inset),
+        ).translate([cx, cy, sz - 0.1])
+
+        tongue = lid ^ tongue_box
+        if not tongue.is_empty():
+            base = base + tongue
+        lid_grooved = lid - groove_box
+        if not lid_grooved.is_empty():
+            lid = lid_grooved
+
+    # Countersunk M3 through-holes (3.4mm bore + 6.2mm countersink on top) in lid above enabled bosses
+    if boss_positions_xy and not lid.is_empty():
+        lid_span = max(2.0, max_z - sz)
+        csk_h = min(1.8, max(0.8, lid_span * 0.35))
+        hole_cuts: List[m3d.Manifold] = []
+        for bx, by in boss_positions_xy:
+            bore = m3d.Manifold.cylinder(lid_span + 2.0, 1.7, 1.7, 28, center=False).translate(
+                [float(bx), float(by), sz - 1.0]
+            )
+            csk_cone = m3d.Manifold.cylinder(csk_h, 1.7, 3.1, 28, center=False).translate(
+                [float(bx), float(by), max_z - csk_h]
+            )
+            csk_top = m3d.Manifold.cylinder(1.0, 3.1, 3.1, 28, center=False).translate(
+                [float(bx), float(by), max_z - 0.05]
+            )
+            hole_cuts.append(bore + csk_cone + csk_top)
+        if hole_cuts:
+            all_holes = m3d.Manifold.batch_boolean(hole_cuts, m3d.OpType.Add)
+            lid_drilled = lid - all_holes
+            if not lid_drilled.is_empty():
+                lid = lid_drilled
+
+    return base, lid
+
+
+def _split_manifold_into_base_and_lid(
+    solid: m3d.Manifold,
+    *,
+    split_z_mm: float,
+    print_plate_mode: bool = False,
+    lid_explode_mm: float = 0.0,
+    wall_mm: float = 2.4,
+    corner_radius_mm: float = 4.0,
+    snap_tolerance_mm: float = 0.30,
+    boss_positions_xy: Sequence[Tuple[float, float]] = (),
+) -> m3d.Manifold:
+    """Split a solid horizontally at ``split_z_mm`` into Base + Mating Lid (assembled or flat on Print Plate)."""
+    bbox = solid.bounding_box()
+    min_x, min_y, _, max_x, max_y, _ = bbox
+    w = max(10.0, max_x - min_x)
+    cx = (min_x + max_x) * 0.5
+    cy = (min_y + max_y) * 0.5
+
+    base, lid = _split_manifold_parts(
+        solid,
+        split_z_mm=split_z_mm,
+        wall_mm=wall_mm,
+        corner_radius_mm=corner_radius_mm,
+        snap_tolerance_mm=snap_tolerance_mm,
+        boss_positions_xy=boss_positions_xy,
+    )
+    if lid.is_empty():
         return base if not base.is_empty() else solid
 
     if print_plate_mode:
@@ -583,6 +701,220 @@ def _split_manifold_into_base_and_lid(
     if lid_explode_mm > 0.1:
         lid = lid.translate([0.0, 0.0, lid_explode_mm])
     return base + lid
+
+
+def export_split_lid_parts(
+    cad_doc: Dict[str, Any],
+    *,
+    board_id: str = "microbit_v2",
+) -> Dict[str, bytes]:
+    """Export separate watertight ``base_stl`` and print-ready flat-flipped ``lid_stl`` binaries.
+
+    Args:
+        cad_doc: Project CAD Feature Tree document dict.
+        board_id: Target hardware board profile identifier.
+
+    Returns:
+        Dictionary containing ``{"base_stl": bytes, "lid_stl": bytes}``.
+    """
+    doc = sanitize_cad_document(cad_doc)
+    mesh, dfm, _ = evaluate_cad_document(doc, board_id=board_id)
+    mf = _trimesh_to_manifold(mesh)
+    wall_mm, corner_rad, snap_tol, boss_positions_xy = _extract_split_lid_context(doc)
+
+    base_mf, lid_mf = _split_manifold_parts(
+        mf,
+        split_z_mm=float(doc.get("split_z_mm", 22.0)),
+        wall_mm=wall_mm,
+        corner_radius_mm=corner_rad,
+        snap_tolerance_mm=snap_tol,
+        boss_positions_xy=boss_positions_xy,
+    )
+
+    if not lid_mf.is_empty():
+        lid_box = lid_mf.bounding_box()
+        lid_h = lid_box[5] - lid_box[2]
+        lid_cx = (lid_box[0] + lid_box[3]) * 0.5
+        lid_cy = (lid_box[1] + lid_box[4]) * 0.5
+        lid_flat = (
+            lid_mf.translate([-lid_cx, -lid_cy, -lid_box[2]])
+            .rotate([180.0, 0.0, 0.0])
+            .translate([0.0, 0.0, lid_h])
+        )
+        lid_mesh = _manifold_to_trimesh(lid_flat)
+    else:
+        lid_mesh = trimesh.creation.box(extents=[10.0, 10.0, 2.0])
+
+    base_mesh = _manifold_to_trimesh(base_mf) if not base_mf.is_empty() else mesh.copy()
+
+    if doc.get("apply_shrinkage"):
+        scale = float(dfm["shrinkage_scale"])
+        base_mesh.apply_scale(scale)
+        lid_mesh.apply_scale(scale)
+
+    return {
+        "base_stl": bytes(base_mesh.export(file_type="stl")),
+        "lid_stl": bytes(lid_mesh.export(file_type="stl")),
+    }
+
+
+def export_cad_step_bytes(
+    cad_doc: Dict[str, Any],
+    *,
+    board_id: str = "microbit_v2",
+) -> bytes:
+    """Construct a parametric BREP solid via ``build123d`` and export ISO 10303-21 ``.step`` bytes.
+
+    Args:
+        cad_doc: Project CAD Feature Tree document dict.
+        board_id: Target hardware board profile identifier.
+
+    Returns:
+        Raw UTF-8 ISO-10303-21 STEP file bytes.
+
+    Raises:
+        RuntimeError: If ``build123d`` is not installed in the active Python environment.
+    """
+    _ = board_id
+    try:
+        from build123d import (
+            Align,
+            Axis,
+            Box,
+            Cone,
+            Cylinder,
+            Location,
+            Pos,
+            Rot,
+            Sphere,
+            Torus,
+            export_step,
+            fillet,
+        )
+    except ImportError as exc:
+        raise RuntimeError(
+            "build123d is not installed; install build123d to export parametric STEP files."
+        ) from exc
+
+    doc = sanitize_cad_document(cad_doc)
+    enabled = [f for f in doc["features"] if f.get("enabled", True)]
+    align_zmin = (Align.CENTER, Align.CENTER, Align.MIN)
+
+    def _rounded_box_brep(w: float, l: float, h: float, r: float) -> Any:
+        box = Box(w, l, h, align=align_zmin)
+        rad = max(0.0, min(r, min(w, l) * 0.42))
+        if rad >= 0.25:
+            try:
+                box = fillet(box.edges().filter_by(Axis.Z), radius=rad)
+            except Exception:
+                pass
+        return box
+
+    def _build_feature_brep(feat: Dict[str, Any]) -> Tuple[Any, Optional[Any]]:
+        kind = feat["kind"]
+        w, l, h = feat["size_mm"]
+        px, py, pz = feat["position_mm"]
+        rx, ry, rz = feat["rotation_deg"]
+        wall = float(feat.get("wall_mm", 2.4))
+        rad = float(feat.get("corner_radius_mm", 3.0))
+        eps = 0.4 if feat["operation"] == "cut" else 0.0
+        bore_cut: Optional[Any] = None
+
+        if kind == "shell_enclosure":
+            outer = _rounded_box_brep(w, l, h, rad)
+            inner_w = max(2.0, w - 2.0 * wall)
+            inner_l = max(2.0, l - 2.0 * wall)
+            inner_h = max(2.0, h - wall + 0.5)
+            inner = Pos(0.0, 0.0, wall) * _rounded_box_brep(
+                inner_w, inner_l, inner_h, max(0.0, rad - wall * 0.6)
+            )
+            solid = outer - inner
+        elif kind == "rounded_box":
+            solid = _rounded_box_brep(w + eps, l + eps, h + eps, rad)
+        elif kind == "cylinder":
+            solid = Cylinder(radius=(w + eps) * 0.5, height=h + eps, align=align_zmin)
+        elif kind == "cone":
+            solid = Cone(
+                bottom_radius=(w + eps) * 0.5,
+                top_radius=max(0.2, (l + eps) * 0.15),
+                height=h + eps,
+                align=align_zmin,
+            )
+        elif kind == "sphere":
+            solid = Pos(0.0, 0.0, (w + eps) * 0.5) * Sphere(radius=(w + eps) * 0.5)
+        elif kind == "torus":
+            major_r = max(2.0, w * 0.35)
+            minor_r = max(1.0, h * 0.25)
+            solid = Pos(0.0, 0.0, minor_r) * Torus(major_radius=major_r, minor_radius=minor_r)
+        elif kind == "l_bracket":
+            leg1 = Box(w, l, wall, align=align_zmin)
+            leg2 = Pos(0.0, -l * 0.5 + wall * 0.5, 0.0) * Box(w, wall, h, align=align_zmin)
+            solid = leg1 + leg2
+        elif kind == "vent_grille_array":
+            slots = int(feat.get("slot_count", 5))
+            slot_w = max(1.6, (w / max(1, slots)) * 0.52)
+            pitch = w / max(1, slots)
+            solid = None
+            for i in range(slots):
+                sx = -w * 0.5 + pitch * (i + 0.5)
+                slot_part = Pos(sx, 0.0, 0.0) * _rounded_box_brep(
+                    slot_w, l + eps, h + eps, min(slot_w * 0.45, 1.0)
+                )
+                solid = slot_part if solid is None else (solid + slot_part)
+        elif kind == "heat_set_boss":
+            ins = HEAT_SET_INSERTS.get(str(feat.get("insert_size") or "M3"), HEAT_SET_INSERTS["M3"])
+            boss_r = max(ins["boss_od_mm"] * 0.5, w * 0.5)
+            hole_r = ins["hole_d_mm"] * 0.5
+            solid = Cylinder(radius=boss_r, height=h, align=align_zmin)
+            bore_h = min(h + 0.6, ins["depth_mm"] + 1.0)
+            bore_cut = Pos(0.0, 0.0, max(0.0, h - bore_h + 0.3)) * Cylinder(
+                radius=hole_r, height=bore_h, align=align_zmin
+            )
+        else:
+            solid = Box(w + eps, l + eps, h + eps, align=align_zmin)
+
+        xform = Pos(px, py, pz) * Rot(rx, ry, rz) if (rx or ry or rz) else Location((px, py, pz))
+        solid = xform * solid
+        if bore_cut is not None:
+            bore_cut = xform * bore_cut
+        return solid, bore_cut
+
+    current: Optional[Any] = None
+    for feat in enabled:
+        try:
+            solid, bore_cut = _build_feature_brep(feat)
+            op = feat["operation"]
+            if current is None:
+                if op == "cut":
+                    continue
+                current = solid
+            elif op == "join":
+                current = current + solid
+            elif op == "cut":
+                current = current - solid
+            elif op == "intersect":
+                current = current & solid
+
+            if bore_cut is not None and current is not None:
+                current = current - bore_cut
+        except Exception as exc:
+            sys.stderr.write(f"[cad_kernel] STEP feature '{feat.get('name')}' failed: {exc}\n")
+
+    if current is None:
+        current = Box(10.0, 10.0, 2.0, align=align_zmin)
+
+    tmp_path = ""
+    try:
+        with tempfile.NamedTemporaryFile(suffix=".step", delete=False) as tf:
+            tmp_path = tf.name
+        export_step(current, tmp_path)
+        return Path(tmp_path).read_bytes()
+    finally:
+        if tmp_path and os.path.exists(tmp_path):
+            try:
+                os.unlink(tmp_path)
+            except OSError:
+                pass
 
 
 def export_cad_mesh(
@@ -607,11 +939,16 @@ def export_cad_mesh(
         try:
             mf = _trimesh_to_manifold(mesh)
             explode = float(lid_explode_override) if lid_explode_override is not None else float(doc.get("lid_explode_mm", 0.0))
+            wall_mm, corner_rad, snap_tol, boss_positions_xy = _extract_split_lid_context(doc)
             split_mf = _split_manifold_into_base_and_lid(
                 mf,
                 split_z_mm=float(doc.get("split_z_mm", 22.0)),
                 print_plate_mode=print_plate_mode,
                 lid_explode_mm=explode,
+                wall_mm=wall_mm,
+                corner_radius_mm=corner_rad,
+                snap_tolerance_mm=snap_tol,
+                boss_positions_xy=boss_positions_xy,
             )
             if not split_mf.is_empty():
                 mesh = _manifold_to_trimesh(split_mf)

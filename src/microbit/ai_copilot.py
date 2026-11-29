@@ -207,6 +207,326 @@ def compile_rules_to_micropython(
     return "\n".join(imports) + "\n\n" + "\n".join(setup) + "\n\n" + "\n".join(loop) + "\n"
 
 
+def _parse_bcm_pin(pin_str: Optional[str], default: int) -> int:
+    """Extract numeric BCM GPIO pin from strings like 'GPIO17', '17', or fallback."""
+    match = re.search(r"(\d+)", str(pin_str or ""))
+    return int(match.group(1)) if match else default
+
+
+def _compile_rules_to_rpi5_python(
+    attachments: Sequence[Dict[str, Any]],
+    sim_rules: Sequence[Dict[str, Any]],
+    project_name: str = "Raspberry Pi 5 Prototype",
+) -> str:
+    """Compile attached accessories and simulator rules into runnable Raspberry Pi 5 Python 3."""
+    servo_pin: Optional[int] = None
+    touch_pin: Optional[int] = None
+    pir_pin: Optional[int] = None
+    has_temp = False
+    has_ultrasonic = False
+
+    for att in attachments:
+        aid = str(att.get("accessory_id") or "")
+        if aid == "sg90_servo" and servo_pin is None:
+            servo_pin = _parse_bcm_pin(att.get("pin"), 18)
+        elif aid == "hiwonder_touch_sensor" and touch_pin is None:
+            touch_pin = _parse_bcm_pin(att.get("pin"), 17)
+        elif aid == "pir_motion" and pir_pin is None:
+            pir_pin = _parse_bcm_pin(att.get("pin"), 27)
+        elif aid == "hiwonder_temp_hum_v11":
+            has_temp = True
+        elif aid == "hiwonder_ultrasonic_v56":
+            has_ultrasonic = True
+
+    lines: List[str] = [
+        "#!/usr/bin/env python3",
+        f'"""Raspberry Pi 5 (16 GB) Co-Pilot Prototype: {project_name}"""',
+        "",
+        "import sys",
+        "import time",
+        "from gpiozero import AngularServo, Button, DigitalInputDevice",
+        "import smbus2",
+        "",
+        f"PROJECT_NAME = {project_name!r}",
+        "",
+        "def init_i2c_bus(bus_num: int = 1):",
+        '    """Initialize the Raspberry Pi I2C bus safely."""',
+        "    try:",
+        "        return smbus2.SMBus(bus_num)",
+        "    except Exception as exc:",
+        '        sys.stderr.write(f"[rpi5] I2C bus init warning: {exc}\\n")',
+        "        return None",
+        "",
+        "def read_aht10_temp_c(bus):",
+        '    """Read ambient temperature (C) from Hiwonder AHT10 (I2C 0x38)."""',
+        "    if bus is None:",
+        "        return None",
+        "    try:",
+        "        bus.write_i2c_block_data(0x38, 0xAC, [0x33, 0x00])",
+        "        time.sleep(0.08)",
+        "        raw = bus.read_i2c_block_data(0x38, 0x00, 6)",
+        "        raw_t = ((raw[3] & 0x0F) << 16) | (raw[4] << 8) | raw[5]",
+        "        return round((raw_t * 200.0 / 1048576.0) - 50.0, 1)",
+        "    except Exception as exc:",
+        '        sys.stderr.write(f"[rpi5] AHT10 read error: {exc}\\n")',
+        "        return None",
+        "",
+        "def read_ultrasonic_cm(bus):",
+        '    """Read distance (cm) from Hiwonder Glowing Ultrasonic v5.6 (I2C 0x77)."""',
+        "    if bus is None:",
+        "        return None",
+        "    try:",
+        "        raw = bus.read_i2c_block_data(0x77, 0x00, 2)",
+        "        dist_mm = raw[0] | (raw[1] << 8)",
+        "        return round(dist_mm / 10.0, 1)",
+        "    except Exception as exc:",
+        '        sys.stderr.write(f"[rpi5] Ultrasonic read error: {exc}\\n")',
+        "        return None",
+        "",
+        "def main() -> None:",
+        '    """Run the Raspberry Pi 5 gpiozero + smbus2 hardware rule loop."""',
+        "    bus = init_i2c_bus(1)",
+        "    btn_a = Button(5, pull_up=True)",
+        "    btn_b = Button(6, pull_up=True)",
+    ]
+
+    if servo_pin is not None:
+        lines.append(f"    servo = AngularServo({servo_pin}, min_angle=0, max_angle=180)")
+    else:
+        lines.append("    servo = None")
+
+    if touch_pin is not None:
+        lines.append(f"    touch_sensor = DigitalInputDevice({touch_pin})")
+    else:
+        lines.append("    touch_sensor = None")
+
+    if pir_pin is not None:
+        lines.append(f"    pir_sensor = DigitalInputDevice({pir_pin})")
+    else:
+        lines.append("    pir_sensor = None")
+
+    lines.extend(
+        [
+            "    last_trigger_ts = 0.0",
+            '    print(f"[rpi5] Started {PROJECT_NAME}")',
+            "",
+            "    def run_action(trigger: str, icon: str, speak: str, sound: str, angle=None, color_hex=None) -> None:",
+            '        print(f"[rpi5] TRIGGER={trigger} ICON={icon} SOUND={sound}")',
+            "        if angle is not None and servo is not None:",
+            "            servo.angle = max(0, min(180, int(angle)))",
+            "        if color_hex and bus is not None:",
+            "            hx = str(color_hex).lstrip('#')",
+            "            if len(hx) == 6:",
+            "                rgb = [int(hx[0:2], 16), int(hx[2:4], 16), int(hx[4:6], 16)]",
+            "                try:",
+            "                    bus.write_i2c_block_data(0x77, 3, rgb)",
+            "                except Exception:",
+            "                    pass",
+            "        if speak:",
+            '            print(f"[rpi5] SPEAK: {speak}")',
+            "",
+            "    while True:",
+            "        now = time.monotonic()",
+        ]
+    )
+
+    if has_temp or any(str(r.get("trigger") or "").lower() == "temp_high" for r in sim_rules):
+        lines.append("        temp_c = read_aht10_temp_c(bus)")
+    else:
+        lines.append("        temp_c = None")
+
+    if has_ultrasonic or any(str(r.get("trigger") or "").lower() == "ultrasonic_near" for r in sim_rules):
+        lines.append("        dist_cm = read_ultrasonic_cm(bus)")
+    else:
+        lines.append("        dist_cm = None")
+
+    trigger_conds = {
+        "button_a": "btn_a.is_pressed",
+        "button_b": "btn_b.is_pressed",
+        "touch_pad": "touch_sensor is not None and touch_sensor.value == 1",
+        "logo_touch": "touch_sensor is not None and touch_sensor.value == 1",
+        "pir_motion": "pir_sensor is not None and pir_sensor.value == 1",
+        "ultrasonic_near": "dist_cm is not None and dist_cm < 20.0",
+        "temp_high": "temp_c is not None and temp_c >= 30.0",
+        "lift": "False  # Connect an I2C IMU to trigger 'lift' on Raspberry Pi 5",
+        "tilt_left": "False  # Connect an I2C IMU to trigger 'tilt_left' on Raspberry Pi 5",
+        "tilt_right": "False  # Connect an I2C IMU to trigger 'tilt_right' on Raspberry Pi 5",
+        "shake": "False  # Connect an I2C IMU to trigger 'shake' on Raspberry Pi 5",
+    }
+
+    branches: List[str] = []
+    for idx, rule in enumerate(sim_rules):
+        trig = str(rule.get("trigger") or "").lower()
+        cond = trigger_conds.get(trig)
+        if not cond:
+            continue
+        icon = str(rule.get("led_icon") or "HAPPY").upper()
+        speak = str(rule.get("speak_text") or "").strip()[:64]
+        sound = str(rule.get("sound_effect") or "none").lower()
+        angle = rule.get("servo_angle")
+        np_hex = rule.get("neopixel_hex")
+        kw = "if" if idx == 0 else "elif"
+        branches.append(f"        {kw} (now - last_trigger_ts > 0.8) and ({cond}):")
+        branches.append(
+            f"            run_action({trig!r}, {icon!r}, {speak!r}, {sound!r}, angle={angle!r}, color_hex={np_hex!r})"
+        )
+        branches.append("            last_trigger_ts = now")
+
+    if not branches:
+        branches = [
+            "        if (now - last_trigger_ts > 0.8) and btn_a.is_pressed:",
+            "            run_action('button_a', 'HEART', 'Ready', 'chime')",
+            "            last_trigger_ts = now",
+        ]
+
+    lines.extend(branches)
+    lines.extend(
+        [
+            "        time.sleep(0.05)",
+            "",
+            'if __name__ == "__main__":',
+            "    main()",
+        ]
+    )
+    return "\n".join(lines) + "\n"
+
+
+def _compile_rules_to_puppypi_ros2(
+    attachments: Sequence[Dict[str, Any]],
+    sim_rules: Sequence[Dict[str, Any]],
+    project_name: str = "PuppyPi Pro Prototype",
+) -> str:
+    """Compile attached accessories and simulator rules into a ROS 2 Humble rclpy Node."""
+    att_comments = [
+        f"        # Attached: {a.get('label') or a.get('accessory_id')} on {a.get('pin')}"
+        for a in attachments
+    ] or ["        # No external PH2.0 attachments configured yet"]
+
+    rule_entries: List[str] = []
+    for rule in sim_rules:
+        trig = str(rule.get("trigger") or "").lower()
+        if not trig:
+            continue
+        entry = {
+            "led_icon": str(rule.get("led_icon") or "HAPPY").upper(),
+            "speak_text": str(rule.get("speak_text") or "").strip()[:64],
+            "sound_effect": str(rule.get("sound_effect") or "none").lower(),
+            "servo_angle": rule.get("servo_angle"),
+            "neopixel_hex": rule.get("neopixel_hex"),
+        }
+        rule_entries.append(f"            {trig!r}: {entry!r},")
+
+    if not rule_entries:
+        rule_entries.append(
+            "            'button_a': {'led_icon': 'HEART', 'speak_text': 'PuppyPi Ready', 'sound_effect': 'chime', 'servo_angle': None, 'neopixel_hex': None},"
+        )
+
+    lines: List[str] = [
+        "#!/usr/bin/env python3",
+        f'"""PuppyPi Pro ROS 2 Humble Co-Pilot Node: {project_name}"""',
+        "",
+        "import json",
+        "import math",
+        "import time",
+        "import rclpy",
+        "from rclpy.node import Node",
+        "from sensor_msgs.msg import Imu",
+        "from std_msgs.msg import String",
+        "",
+        "class PuppyPiPrototypeNode(Node):",
+        '    """ROS 2 Humble node executing interactive sensor/IMU simulator rules."""',
+        "",
+        "    def __init__(self) -> None:",
+        "        super().__init__('puppypi_prototype_node')",
+        *att_comments,
+        "        self.last_trigger_ts = 0.0",
+        "        self.rules = {",
+        *rule_entries,
+        "        }",
+        "        self.tts_pub = self.create_publisher(String, '/wonderecho/tts', 10)",
+        "        self.action_pub = self.create_publisher(String, '/puppy_control/rule_action', 10)",
+        "        self.imu_sub = self.create_subscription(Imu, '/ros_robot_controller/imu_raw', self._on_imu, 10)",
+        "        self.event_sub = self.create_subscription(String, '/puppy_control/sensor_event', self._on_event, 10)",
+        "        self.timer = self.create_timer(0.2, self._heartbeat)",
+        f"        self.get_logger().info('PuppyPi Pro Prototype Node ready: {project_name}')",
+        "",
+        "    def _heartbeat(self) -> None:",
+        "        pass",
+        "",
+        "    def _on_imu(self, msg: Imu) -> None:",
+        "        ax = msg.linear_acceleration.x",
+        "        ay = msg.linear_acceleration.y",
+        "        az = msg.linear_acceleration.z",
+        "        mag = math.sqrt(ax * ax + ay * ay + az * az)",
+        "        if mag > 14.5 or mag < 5.0:",
+        "            self.dispatch_trigger('lift')",
+        "        elif ax < -4.5:",
+        "            self.dispatch_trigger('tilt_left')",
+        "        elif ax > 4.5:",
+        "            self.dispatch_trigger('tilt_right')",
+        "",
+        "    def _on_event(self, msg: String) -> None:",
+        "        self.dispatch_trigger(msg.data.strip().lower())",
+        "",
+        "    def dispatch_trigger(self, trigger: str) -> None:",
+        "        now = time.monotonic()",
+        "        if (now - self.last_trigger_ts) < 0.8:",
+        "            return",
+        "        rule = self.rules.get(trigger)",
+        "        if not rule:",
+        "            return",
+        "        self.last_trigger_ts = now",
+        "        payload = String()",
+        "        payload.data = json.dumps({'trigger': trigger, **rule})",
+        "        self.action_pub.publish(payload)",
+        "        if rule.get('speak_text'):",
+        "            tts = String()",
+        "            tts.data = str(rule['speak_text'])",
+        "            self.tts_pub.publish(tts)",
+        "        self.get_logger().info(f'Executed rule for {trigger}: {rule}')",
+        "",
+        "def main(args=None) -> None:",
+        '    """Spin the PuppyPi Pro ROS 2 Humble prototype node."""',
+        "    rclpy.init(args=args)",
+        "    node = PuppyPiPrototypeNode()",
+        "    try:",
+        "        rclpy.spin(node)",
+        "    finally:",
+        "        node.destroy_node()",
+        "        rclpy.shutdown()",
+        "",
+        'if __name__ == "__main__":',
+        "    main()",
+    ]
+    return "\n".join(lines) + "\n"
+
+
+def compile_rules_to_board_code(
+    attachments: Sequence[Dict[str, Any]],
+    sim_rules: Sequence[Dict[str, Any]],
+    *,
+    board_id: str = "microbit_v2",
+    project_name: str = "Prototype",
+) -> str:
+    """Compile attached accessories and interactive simulator rules for the target board.
+
+    Args:
+        attachments: List of attached accessory dicts with ``accessory_id`` and ``pin``.
+        sim_rules: List of structured trigger->action simulator rules.
+        board_id: Target controller board ID (``microbit_v2``, ``rpi5_16gb``, or ``puppypi_pro``).
+        project_name: Project display name for script header.
+
+    Returns:
+        Runnable MicroPython, Raspberry Pi 5 Python 3, or ROS 2 Humble Python source code.
+    """
+    bid = str(board_id or "microbit_v2").strip().lower()
+    if bid == "rpi5_16gb":
+        return _compile_rules_to_rpi5_python(attachments, sim_rules, project_name=project_name)
+    if bid == "puppypi_pro":
+        return _compile_rules_to_puppypi_ros2(attachments, sim_rules, project_name=project_name)
+    return compile_rules_to_micropython(attachments, sim_rules, project_name=project_name)
+
+
 def _sanitize_sim_rules(raw_rules: Sequence[Dict[str, Any]]) -> List[Dict[str, Any]]:
     cleaned: List[Dict[str, Any]] = []
     seen_triggers = set()
@@ -448,7 +768,12 @@ def apply_deterministic_copilot_fallback(project: Dict[str, Any], user_message: 
         changes.append(f"added 3D-printable {kind} ({sz[0]}×{sz[1]}×{sz[2]} mm)")
 
     clean_rules = _sanitize_sim_rules(rules)
-    code = compile_rules_to_micropython(attachments, clean_rules, project_name=str(project.get("name") or "Prototype"))
+    code = compile_rules_to_board_code(
+        attachments,
+        clean_rules,
+        board_id=str(project.get("board_id") or "microbit_v2"),
+        project_name=str(project.get("name") or "Prototype"),
+    )
     reply = (
         "Updated your 3D twin & CAD model: " + "; ".join(changes) + ". Inspect it in Physical, Schematic, or Structure view!"
         if changes
@@ -747,7 +1072,12 @@ def execute_copilot_cli_command(
     else:
         reply = f"Unknown CLI command '{cmd}'. Type /help to see all Hardware Lab CLI commands."
 
-    code = compile_rules_to_micropython(attachments, sim_rules, project_name=str(project.get("name") or "Prototype"))
+    code = compile_rules_to_board_code(
+        attachments,
+        sim_rules,
+        board_id=board_id,
+        project_name=str(project.get("name") or "Prototype"),
+    )
     out: Dict[str, Any] = {
         "assistant_reply": reply,
         "attachments": attachments,
@@ -869,9 +1199,10 @@ async def run_microbit_copilot_turn(
                 if isinstance(parsed.get("custom_shapes"), list)
                 else sanitize_custom_shapes(project.get("custom_shapes"))
             )
-            code = compile_rules_to_micropython(
+            code = compile_rules_to_board_code(
                 attachments,
                 sim_rules,
+                board_id=board_id,
                 project_name=str(project.get("name") or "Prototype"),
             )
             return {

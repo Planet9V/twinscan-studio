@@ -4,14 +4,14 @@
 
 **One local Docker workspace to drive real robots, scan rooms into exportable 3D models, and prototype Raspberry Pi hardware without cloud lock-in.**
 
-[![Version 2.4.0](https://img.shields.io/badge/version-2.4.0-E05A10?style=flat-square)](CHANGELOG.md)
+[![Version 2.5.0](https://img.shields.io/badge/version-2.5.0-E05A10?style=flat-square)](CHANGELOG.md)
 [![Python 3.13](https://img.shields.io/badge/Python-3.13-3776AB?style=flat-square&logo=python&logoColor=white)](requirements.txt)
 [![Next.js 16](https://img.shields.io/badge/Next.js-16.4-000000?style=flat-square&logo=nextdotjs&logoColor=white)](frontend/package.json)
 [![ROS 2 Humble](https://img.shields.io/badge/ROS%202-Humble%20%2B%20Noetic-E05A10?style=flat-square&logo=ros&logoColor=white)](src/robot/ros_profiles.py)
 [![Three.js & Babylon.js](https://img.shields.io/badge/3D%20Engines-Three.js%20%2B%20Babylon.js-38BDF8?style=flat-square)](frontend/src/components/twin3d)
 [![PostgreSQL 18 + pgvector](https://img.shields.io/badge/PostgreSQL-18%20%2B%20pgvector-336791?style=flat-square&logo=postgresql&logoColor=white)](docker-compose.yml)
 [![Neo4j 5](https://img.shields.io/badge/Neo4j-5%20Graph-008CC1?style=flat-square&logo=neo4j&logoColor=white)](src/graph/neo4j_store.py)
-[![Tests](https://img.shields.io/badge/pytest-263%20%2B%2030%20eval%20passing-10B981?style=flat-square)](tests)
+[![Tests](https://img.shields.io/badge/pytest-272%20%2B%2030%20eval%20passing-10B981?style=flat-square)](tests)
 [![License: Apache 2.0](https://img.shields.io/badge/License-Apache%202.0-blue?style=flat-square)](LICENSE)
 
 [Quick Start](#quick-start-3-commands) · [Live Screenshots](#inside-the-studio) · [Flagship PuppyPi Pro Example](#flagship-example-hiwonder-puppypi-pro) · [Architecture](#system-architecture) · [Full Wiki (`docs/wiki/`)](docs/wiki/README.md) · [Early Bird Founders](#early-bird-maker-founders-50-spots)
@@ -45,9 +45,20 @@ Every capability below was built and tested against a real **Hiwonder PuppyPi Pr
 | **Live LD19 LiDAR Rate** | `5.0–6.9 Hz`, single-instance deduplicated (`0` timeouts) | `src/robot/ssh_manager.py` |
 | **Battery & RTH Telemetry** | Live 2S LiPo voltage (`8.30 V` / `95%`), auto-RTH at `7.10 V` | `src/robot/explorer_engine.py` |
 | **Cloud Dependency** | `0` required cloud accounts for video, voice, or LiDAR | `src/devices/local_camera_bridge.py` |
-| **Automated Verification** | `263` unit/API + `30` AI/security eval tests (`0` failures), `18` Next.js 16 routes | `tests/` + `frontend/` |
+| **Automated Verification** | `272` unit/API + `30` AI/security eval tests (`0` failures), `19` Next.js 16 routes | `tests/` + `frontend/` |
 
 ---
+
+## What's New in `v2.5.0`
+
+- **Activatable Modular Studio Shell (5 Modules, 22 Submodules, 5 One-Click Profiles):**
+  - Turn on only what your workflow needs via the top-bar **Modules (`N/5`)** drawer, Mission Control preset cards (`Guided Starter`, `Hardware Maker`, `Robot Operator`, `Spatial Scanner`, `Full Studio`), and `/api/studio/modules`.
+  - Sidebar menus, `⌘K` Command Palette, lazy-loaded dynamic bundles, `ModuleGate` direct-URL activation cards, and background robot/LiDAR polling (`StudioContext`) adapt automatically so **Hardware Maker** sessions run with zero wasted robotics polling. Renamed `/microbit` to **Hardware & CAD Lab**.
+- **Foxglove-Compatible `.mcap` Telemetry Recorder & Playback (`/playback`):**
+  - Pure-Python MCAP v0 binary writer & reader (`src/telemetry/mcap_writer.py`, zero extra dependencies) + session recorder (`src/telemetry/recorder.py`) capturing `lidar.scan`, `robot.pose`, `robot.battery`, `robot.cardinals`, `lidar.clusters`, and `policy.audit` pins.
+  - Synchronized **2D LiDAR & trajectory replay canvas**, multi-channel battery/clearance SVG sparklines, clickable event pins, `0.25x–4x` scrubbing, 15s demo patrol generator, `.mcap` import, and **Foxglove `.mcap` export** (`/api/telemetry/*`).
+- **2-Layer Carrier PCB Auto-Router, RS-274X Gerbers & KiCad `.kicad_pcb` Export:**
+  - Automatically routes a custom 2-layer `FR-4` carrier PCB aligned to your Hardware Lab project & enclosure (`src/microbit/pcb_exporter.py`), runs deterministic JLCPCB DRC (`PASS/WARN/FAIL`), previews copper/silk/drill layers interactively (`PcbFabricationPanel.tsx`, gated by `pcb_fabrication`), and exports JLCPCB Gerbers + Excellon `.drl` + BOM/CPL `.zip`, editable `.kicad_pcb`, and bundles `PCB_Fabrication/` inside Maker Release `.ZIP`.
 
 ## What's New in `v2.4.0`
 
@@ -191,13 +202,14 @@ Everything in this repository ships with **Hiwonder PuppyPi Pro** as the end-to-
 
 ---
 
-## Complete Workspace Map (18 Routes)
+## Complete Workspace Map (19 Routes)
 
 | Route | Workspace | What You Do Here |
 | :--- | :--- | :--- |
 | `/welcome` | **Maker Showcase** | Interactive 10k-tri PuppyPi 3D hero, React Flow architecture explorer, and 50-spot Early Bird Founder signup |
-| `/` | **Mission Control** | Live fleet online/offline probe (15 s interval), `What's New` spotlight, LAN auto-discovery, IP switcher |
-| `/microbit` | **3D Hardware & CAD Lab** | Multi-board (`micro:bit` / `Pi 5` / `PuppyPi`) 5-stage prototyping, EDA schematic, `manifold3d` + `build123d` CAD, Print Plate, `.STEP`/`.3MF`/`.ZIP` pack |
+| `/` | **Mission Control** | 1-click Workspace Profile & Module Switcher, LAN auto-discovery, fleet KPIs, and IP switcher |
+| `/playback` | **Telemetry Playback (`.mcap`)** | Record live/sim missions, scrub 2D LiDAR + multi-channel sparklines + event pins, import/export Foxglove `.mcap` |
+| `/microbit` | **Hardware & CAD Lab** | Multi-board (`micro:bit` / `Pi 5` / `PuppyPi`) 5-stage prototyping, EDA schematic, `manifold3d` + `build123d` CAD, Carrier PCB Gerbers/KiCad, `.STEP`/`.3MF`/`.ZIP` pack |
 | `/room-studio` | **Room Twin Studio** | Full-bleed Photo-to-3D PBR `.glb` + 3DGS room builder, OpenRouter Vision boxing, AI Ghost Camera Coach |
 | `/slam` | **SLAM Mapping Studio** | Live ROS 2 Humble Occupancy-Grid SLAM on LD19 360° LiDAR and 1-click **Export → 3D Digital Twin `.glb`** |
 | `/overwatch` | **Overwatch & Calibration** | Multi-camera WebRTC + Pi 5 4K Puller stage, GDOP advisor, 4-tab Guided Self-Calibration Wizard |
@@ -351,11 +363,11 @@ Every guide in `docs/wiki/` is traced directly to source files with line-number 
 ## Local Development & Tests
 
 ```bash
-# Backend test suite (263 unit/API + 30 AI/security eval tests, 0 failures)
+# Backend test suite (272 unit/API + 30 AI/security eval tests, 0 failures)
 .venv/bin/pytest -v
 .venv/bin/pytest -v tests/eval_twinscan_pillars.py
 
-# Frontend TypeScript check & production build (18 Next.js 16 App Router routes)
+# Frontend TypeScript check & production build (19 Next.js 16 App Router routes)
 cd frontend && npm run typecheck && npm run build
 ```
 
@@ -363,7 +375,7 @@ cd frontend && npm run typecheck && npm run build
 
 ## Early Bird Maker Founders (50 Spots)
 
-TwinScan Studio includes a local **Early Bird Maker Founders** pass limited to the first **50 makers** at `http://localhost:3000/welcome#early-bird` (backed by an atomic PostgreSQL 18 cap in `src/db/robot_ai_store.py`). Founding makers get priority hardware profile support for custom Raspberry Pi, ESP32, and micro:bit rigs, direct access to all 18 workspaces and `.glb`/`.stl`/`.step`/CycloneDX exporters, and founding community recognition.
+TwinScan Studio includes a local **Early Bird Maker Founders** pass limited to the first **50 makers** at `http://localhost:3000/welcome#early-bird` (backed by an atomic PostgreSQL 18 cap in `src/db/robot_ai_store.py`). Founding makers get priority hardware profile support for custom Raspberry Pi, ESP32, and micro:bit rigs, direct access to all 19 workspaces and `.glb`/`.stl`/`.step`/`.mcap`/Gerber/CycloneDX exporters, and founding community recognition.
 
 ---
 

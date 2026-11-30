@@ -46,6 +46,11 @@ from src.microbit.enclosure_cad import (
     sanitize_enclosure_config,
 )
 from src.microbit.interface_rules import evaluate_interface_connection
+from src.microbit.pcb_exporter import (
+    export_gerbers_zip,
+    export_kicad_pcb,
+    generate_carrier_pcb_layout,
+)
 from src.microbit.print_materials import HEAT_SET_INSERTS, PRINT_MATERIALS, PRINTER_PROFILES
 from src.microbit.project_store import MicrobitProjectStore
 from src.microbit.prototype_pack import (
@@ -664,6 +669,53 @@ async def export_project_prototype_zip(request: Request, project_id: str) -> Res
         media_type="application/zip",
         headers={
             "Content-Disposition": f'attachment; filename="{filename}"',
+            "Access-Control-Expose-Headers": "Content-Disposition",
+        },
+    )
+
+
+@router.get("/projects/{project_id}/pcb/layout")
+async def get_project_pcb_layout(request: Request, project_id: str) -> Dict[str, Any]:
+    """Generate and return 2-layer carrier PCB geometry, traces, vias, and DRC checks."""
+    store = _get_store(request)
+    proj = store.get_project(project_id)
+    if proj is None:
+        raise HTTPException(status_code=404, detail="Hardware project not found.")
+    layout = await asyncio.to_thread(generate_carrier_pcb_layout, proj)
+    return {"ok": True, **layout}
+
+
+@router.get("/projects/{project_id}/pcb/gerbers.zip")
+async def download_project_pcb_gerbers(request: Request, project_id: str) -> Response:
+    """Download JLCPCB/PCBWay-ready RS-274X Gerber + Excellon NC Drill + BOM/CPL archive."""
+    store = _get_store(request)
+    proj = store.get_project(project_id)
+    if proj is None:
+        raise HTTPException(status_code=404, detail="Hardware project not found.")
+    zbytes, zname = await asyncio.to_thread(export_gerbers_zip, proj)
+    return Response(
+        content=zbytes,
+        media_type="application/zip",
+        headers={
+            "Content-Disposition": f'attachment; filename="{zname}"',
+            "Access-Control-Expose-Headers": "Content-Disposition",
+        },
+    )
+
+
+@router.get("/projects/{project_id}/pcb/kicad")
+async def download_project_kicad_pcb(request: Request, project_id: str) -> Response:
+    """Download an editable KiCad 8/9 S-expression .kicad_pcb file."""
+    store = _get_store(request)
+    proj = store.get_project(project_id)
+    if proj is None:
+        raise HTTPException(status_code=404, detail="Hardware project not found.")
+    kicad_txt, kicad_name = await asyncio.to_thread(export_kicad_pcb, proj)
+    return Response(
+        content=kicad_txt,
+        media_type="text/plain; charset=utf-8",
+        headers={
+            "Content-Disposition": f'attachment; filename="{kicad_name}"',
             "Access-Control-Expose-Headers": "Content-Disposition",
         },
     )

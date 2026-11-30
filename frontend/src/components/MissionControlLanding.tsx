@@ -37,7 +37,9 @@ import {
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { STUDIO_MODULES, STUDIO_PRESETS } from "@/config/studioModules";
 import { useStudio } from "@/context/StudioContext";
+import { useStudioModules } from "@/context/StudioModuleContext";
 import { discoverRobots } from "@/lib/robotApi";
 
 export function MissionControlLanding() {
@@ -66,6 +68,7 @@ export function MissionControlLanding() {
     enrichingId,
     handleEnrichAsset,
   } = useStudio();
+  const { activePreset, activeModules, applyPreset, setDrawerOpen } = useStudioModules();
 
   const [discovering, setDiscovering] = useState(false);
   const [discoverBanner, setDiscoverBanner] = useState<string | null>(null);
@@ -280,7 +283,7 @@ export function MissionControlLanding() {
           <div className="space-y-1.5">
             <div className="flex flex-wrap items-center gap-2">
               <Badge variant="default">MISSION CONTROL</Badge>
-              <Badge variant="sky">v2.1.0</Badge>
+              <Badge variant="sky">v2.5.0</Badge>
               <Badge variant={isRos2 ? "default" : "sky"}>
                 <Zap className="h-3 w-3" />
                 {isRos2 ? "ROS 2 HUMBLE DDS" : "ROS 1 NOETIC"}
@@ -338,6 +341,70 @@ export function MissionControlLanding() {
                 Launch Spatial Twin
               </Link>
             </Button>
+          </div>
+        </CardContent>
+      </Card>
+
+      {/* Activatable Studio Profiles & Capability Modules */}
+      <Card className="border-eigenia-sky/30 bg-eigenia-shell/85">
+        <CardContent className="flex flex-col gap-3 p-4">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex flex-wrap items-center gap-2">
+              <Layers className="h-4 w-4 text-eigenia-sky" />
+              <span className="font-mono text-xs font-bold uppercase tracking-wider text-white">
+                Active Workspace Profile &amp; Modules
+              </span>
+              <Badge variant="sky">{activeModules.length}/5 Modules On</Badge>
+            </div>
+            <div className="flex flex-wrap items-center gap-1.5">
+              {STUDIO_PRESETS.map((preset) => (
+                <Button
+                  key={preset.id}
+                  type="button"
+                  size="sm"
+                  variant={activePreset === preset.id ? "default" : "outline"}
+                  onClick={() => void applyPreset(preset.id)}
+                  title={preset.description}
+                  className="h-7 px-2.5 font-mono text-[10px]"
+                >
+                  {preset.label}
+                </Button>
+              ))}
+              <Button
+                type="button"
+                size="sm"
+                variant="secondary"
+                onClick={() => setDrawerOpen(true)}
+                className="h-7 px-2.5 font-mono text-[10px]"
+              >
+                Customize Modules
+              </Button>
+            </div>
+          </div>
+          <div className="grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-5">
+            {STUDIO_MODULES.map((mod) => {
+              const on = activeModules.includes(mod.id);
+              return (
+                <button
+                  key={mod.id}
+                  type="button"
+                  onClick={() => setDrawerOpen(true)}
+                  className={`flex flex-col items-start gap-1 rounded-lg border p-2.5 text-left transition ${
+                    on
+                      ? "border-eigenia-sky/40 bg-eigenia-obsidian/80 hover:border-eigenia-orange/50"
+                      : "border-white/10 bg-eigenia-obsidian/30 opacity-60 hover:opacity-90"
+                  }`}
+                >
+                  <div className="flex w-full items-center justify-between gap-1">
+                    <span className="font-mono text-[11px] font-bold text-white">{mod.shortTitle}</span>
+                    <Badge variant={on ? "sky" : "neutral"} className="text-[9px]">
+                      {on ? "ACTIVE" : "OFF"}
+                    </Badge>
+                  </div>
+                  <span className="line-clamp-2 text-[10px] leading-snug text-eigenia-muted">{mod.tagline}</span>
+                </button>
+              );
+            })}
           </div>
         </CardContent>
       </Card>

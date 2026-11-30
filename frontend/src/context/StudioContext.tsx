@@ -1,6 +1,7 @@
 "use client";
 
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
+import { useStudioModules } from "@/context/StudioModuleContext";
 import {
   WS_URL,
   cloneSpace,
@@ -128,6 +129,7 @@ export interface StudioContextValue {
 const StudioContext = createContext<StudioContextValue | null>(null);
 
 export function StudioProvider({ children }: { children: React.ReactNode }) {
+  const { needsRobotPolling } = useStudioModules();
   const [spaces, setSpaces] = useState<SpaceRecord[]>([]);
   const [activeSpaceId, setActiveSpaceIdState] = useState<string>("");
   const [space, setSpace] = useState<SpaceRecord | null>(null);
@@ -368,21 +370,23 @@ export function StudioProvider({ children }: { children: React.ReactNode }) {
     }
   }, []);
 
-  // Initial bootstrap
+  // Initial bootstrap (skips robotics probes when Robot Ops & Spatial modules are inactive)
   useEffect(() => {
     let active = true;
     (async () => {
       try {
-        await Promise.all([
-          refreshMeta(),
-          refreshSpaces(),
-          refreshRobots(),
-          fetchLidarSnapshot()
-            .then((snap) => {
-              if (active) setFrame(snap);
-            })
-            .catch(() => null),
-        ]);
+        const tasks: Array<Promise<unknown>> = [refreshMeta(), refreshSpaces()];
+        if (needsRobotPolling) {
+          tasks.push(
+            refreshRobots(),
+            fetchLidarSnapshot()
+              .then((snap) => {
+                if (active) setFrame(snap);
+              })
+              .catch(() => null)
+          );
+        }
+        await Promise.all(tasks);
       } catch (err) {
         console.error("[StudioContext] Bootstrap error:", err);
       }
@@ -390,7 +394,7 @@ export function StudioProvider({ children }: { children: React.ReactNode }) {
     return () => {
       active = false;
     };
-  }, [refreshMeta, refreshSpaces, refreshRobots]);
+  }, [needsRobotPolling, refreshMeta, refreshSpaces, refreshRobots]);
 
   const activeRobot = useMemo(
     () => robots.find((r) => r.id === activeRobotId) ?? null,
@@ -433,8 +437,12 @@ export function StudioProvider({ children }: { children: React.ReactNode }) {
     void refreshRobotNetwork();
   }, [activeRobotId, activeRobot?.ip_address, activeRobot?.capabilities?.network, refreshRobotNetwork]);
 
-  // Single shared live WebSocket subscription for 10 Hz LD19 telemetry
+  // Single shared live WebSocket subscription for 10 Hz LD19 telemetry (active only when needed)
   useEffect(() => {
+    if (!needsRobotPolling) {
+      setWsConnected(false);
+      return;
+    }
     let ws: WebSocket | null = null;
     let timer: ReturnType<typeof setTimeout> | null = null;
     let disposed = false;
@@ -482,7 +490,7 @@ export function StudioProvider({ children }: { children: React.ReactNode }) {
       if (timer) clearTimeout(timer);
       ws?.close();
     };
-  }, []);
+  }, [needsRobotPolling]);
 
   const handleEnrichAsset = useCallback(
     async (equipmentId: string) => {

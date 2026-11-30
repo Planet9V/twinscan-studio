@@ -31,6 +31,7 @@ from src.lidar.mapping import (
 from src.lidar.motion_tracker import MovingObjectTracker
 from src.lidar.simulator import FacilityRoomSimulator
 from src.robot.rosbridge_proxy import laserscan_to_lidar_points
+from src.telemetry.recorder import TelemetryRecorder
 from src.vision.openrouter_client import OpenRouterVisionClient
 
 
@@ -94,6 +95,7 @@ class TwinScanRuntimeState:
         self._rotation_user_overridden: bool = False
         self.occupancy_grid = LogOddsOccupancyGrid(size_m=14.0, resolution_m=0.08)
         self.motion_tracker = MovingObjectTracker()
+        self.telemetry_recorder = TelemetryRecorder()
 
         self.source_mode: str = "simulator"
         self.poll_interval_ms: int = 100
@@ -276,7 +278,10 @@ class TwinScanRuntimeState:
         active_space = self.repo.get_space(self.active_space_id) if self.active_space_id else None
         zones = (active_space or {}).get("zones") or []
         self.latest_zone_alerts = detect_zone_intrusions(filtered, zones)
-        return self.build_frame_payload()
+        payload = self.build_frame_payload()
+        if self.telemetry_recorder.is_recording:
+            self.telemetry_recorder.record_scan_snapshot(payload)
+        return payload
 
     def build_frame_payload(self) -> dict[str, Any]:
         """Build a compact telemetry frame payload for 2D/3D/Babylon canvases."""

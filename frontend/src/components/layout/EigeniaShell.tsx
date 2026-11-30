@@ -25,6 +25,7 @@ import {
   Mic,
   Network,
   OctagonAlert,
+  Play,
   Plus,
   Radar,
   Rocket,
@@ -42,54 +43,50 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { CommandPalette } from "@/components/layout/CommandPalette";
+import { ModuleActivatorDrawer } from "@/components/layout/ModuleActivatorDrawer";
+import { ModuleGate } from "@/components/layout/ModuleGate";
+import { STUDIO_MODULES, type StudioModuleId } from "@/config/studioModules";
 import { useStudio } from "@/context/StudioContext";
+import { useStudioModules } from "@/context/StudioModuleContext";
 import { cn } from "@/lib/utils";
 
 interface NavItem {
   href: string;
   label: string;
   shortLabel: string;
-  group: "operations" | "autonomy" | "hardware" | "system";
+  moduleId: StudioModuleId;
+  submoduleId: string;
   icon: React.ComponentType<{ className?: string }>;
 }
 
 const NAV_ITEMS: NavItem[] = [
-  // Live Operations
-  { href: "/", label: "Mission Control", shortLabel: "Mission", group: "operations", icon: LayoutDashboard },
-  { href: "/room-studio", label: "Room Twin Studio", shortLabel: "Room Studio", group: "operations", icon: Layers },
-  { href: "/slam", label: "SLAM Mapping", shortLabel: "SLAM", group: "operations", icon: Map },
-  { href: "/twin", label: "Rooms & 3D Map", shortLabel: "Rooms & 3D", group: "operations", icon: Radar },
-  { href: "/overwatch", label: "Overwatch Cameras", shortLabel: "Overwatch", group: "operations", icon: Crosshair },
-  { href: "/control", label: "Drive & FPV", shortLabel: "Drive", group: "operations", icon: Gamepad2 },
-  // Autonomy & AI
-  { href: "/explore", label: "Explore & Map", shortLabel: "Explore", group: "autonomy", icon: Compass },
-  { href: "/patrol", label: "Waypoint Patrol", shortLabel: "Patrol", group: "autonomy", icon: Route },
-  { href: "/vision", label: "AI Vision & People", shortLabel: "Vision", group: "autonomy", icon: ScanFace },
-  { href: "/voice", label: "Voice & OX", shortLabel: "Voice", group: "autonomy", icon: Mic },
-  // Hardware & Lab (collapsible)
-  { href: "/microbit", label: "micro:bit v2.2 Lab", shortLabel: "micro:bit", group: "hardware", icon: Cpu },
-  { href: "/flash", label: "Device Flasher", shortLabel: "Flasher", group: "hardware", icon: HardDrive },
-  { href: "/architect", label: "Lab Architect", shortLabel: "Architect", group: "hardware", icon: Sparkles },
-  { href: "/catalog", label: "Fleet & Parts", shortLabel: "Parts", group: "hardware", icon: Cpu },
-  { href: "/graph", label: "Knowledge Graph", shortLabel: "Graph", group: "hardware", icon: Network },
-  // System & Docs (collapsible)
-  { href: "/config", label: "Settings & Secrets", shortLabel: "Settings", group: "system", icon: Settings2 },
-  { href: "/wiki", label: "Wiki & Setup", shortLabel: "Wiki", group: "system", icon: BookOpen },
-  { href: "/welcome", label: "Showcase", shortLabel: "Showcase", group: "system", icon: Rocket },
+  // Module 1: Robot Ops & Telemetry
+  { href: "/control", label: "Drive & FPV", shortLabel: "Drive", moduleId: "robot_ops", submoduleId: "control", icon: Gamepad2 },
+  { href: "/patrol", label: "Waypoint Patrol", shortLabel: "Patrol", moduleId: "robot_ops", submoduleId: "patrol", icon: Route },
+  { href: "/explore", label: "Explore & Map", shortLabel: "Explore", moduleId: "robot_ops", submoduleId: "explore", icon: Compass },
+  { href: "/playback", label: "Telemetry Playback", shortLabel: "Playback", moduleId: "robot_ops", submoduleId: "playback", icon: Play },
+  // Module 2: 3D Spatial Twin & SLAM
+  { href: "/twin", label: "Rooms & 3D Map", shortLabel: "Rooms 3D", moduleId: "spatial_twin", submoduleId: "twin", icon: Radar },
+  { href: "/slam", label: "SLAM Mapping", shortLabel: "SLAM", moduleId: "spatial_twin", submoduleId: "slam", icon: Map },
+  { href: "/room-studio", label: "Room Twin Studio", shortLabel: "Room Studio", moduleId: "spatial_twin", submoduleId: "room_studio", icon: Layers },
+  { href: "/overwatch", label: "Overwatch Cameras", shortLabel: "Overwatch", moduleId: "spatial_twin", submoduleId: "overwatch", icon: Crosshair },
+  // Module 3: Hardware, EDA & Fabrication
+  { href: "/microbit", label: "Hardware & CAD Lab", shortLabel: "CAD Lab", moduleId: "hardware_cad", submoduleId: "microbit", icon: Cpu },
+  { href: "/architect", label: "Lab Architect", shortLabel: "Architect", moduleId: "hardware_cad", submoduleId: "architect", icon: Sparkles },
+  { href: "/flash", label: "Device Flasher", shortLabel: "Flasher", moduleId: "hardware_cad", submoduleId: "flash", icon: HardDrive },
+  // Module 4: AI Vision, Voice & Knowledge
+  { href: "/vision", label: "AI Vision & People", shortLabel: "Vision", moduleId: "ai_cognition", submoduleId: "vision", icon: ScanFace },
+  { href: "/voice", label: "Voice & OX", shortLabel: "Voice", moduleId: "ai_cognition", submoduleId: "voice", icon: Mic },
+  { href: "/graph", label: "Knowledge Graph", shortLabel: "Graph", moduleId: "ai_cognition", submoduleId: "graph", icon: Network },
+  // Module 5: Core System & Governance
+  { href: "/", label: "Mission Control", shortLabel: "Mission", moduleId: "core_system", submoduleId: "mission", icon: LayoutDashboard },
+  { href: "/catalog", label: "Fleet & Parts", shortLabel: "Parts", moduleId: "core_system", submoduleId: "catalog", icon: Cpu },
+  { href: "/config", label: "Settings & Secrets", shortLabel: "Settings", moduleId: "core_system", submoduleId: "config", icon: Settings2 },
+  { href: "/wiki", label: "Wiki & Setup", shortLabel: "Wiki", moduleId: "core_system", submoduleId: "wiki", icon: BookOpen },
+  { href: "/welcome", label: "Showcase", shortLabel: "Showcase", moduleId: "core_system", submoduleId: "welcome", icon: Rocket },
 ];
 
-const NAV_GROUPS: Array<{
-  id: NavItem["group"];
-  title: string;
-  collapsible: boolean;
-}> = [
-  { id: "operations", title: "Live Operations", collapsible: false },
-  { id: "autonomy", title: "Autonomy & AI", collapsible: false },
-  { id: "hardware", title: "Hardware & Lab", collapsible: true },
-  { id: "system", title: "System & Docs", collapsible: true },
-];
-
-const DEFAULT_FAVORITES = ["/twin", "/overwatch", "/control", "/explore"];
+const DEFAULT_FAVORITES = ["/microbit", "/playback", "/twin", "/control"];
 const FAVORITES_STORAGE_KEY = "eigenia_nav_favorites_v1";
 
 function formatBattery(batteryMv?: number | null): { label: string; variant: "sky" | "amber" | "fault" } | null {
@@ -105,12 +102,20 @@ export function EigeniaShell({ children }: { children: React.ReactNode }) {
   const [collapsed, setCollapsed] = useState(false);
   const [favorites, setFavorites] = useState<string[]>(DEFAULT_FAVORITES);
   const [openGroups, setOpenGroups] = useState<Record<string, boolean>>({
-    operations: true,
-    autonomy: true,
-    hardware: false,
-    system: false,
+    robot_ops: true,
+    spatial_twin: true,
+    hardware_cad: true,
+    ai_cognition: true,
+    core_system: true,
   });
   const [newRoomOpen, setNewRoomOpen] = useState(false);
+
+  const {
+    activeModules,
+    activePreset,
+    isRouteActive,
+    setDrawerOpen,
+  } = useStudioModules();
 
   // Hydrate persisted Favorites from localStorage after mount (SSR-safe)
   useEffect(() => {
@@ -128,13 +133,13 @@ export function EigeniaShell({ children }: { children: React.ReactNode }) {
     }
   }, []);
 
-  // Auto-expand collapsible group if the user is currently visiting a page inside it
+  // Auto-expand module group if the user is currently visiting a page inside it
   useEffect(() => {
     const active = NAV_ITEMS.find((item) =>
       item.href === "/" ? pathname === "/" : pathname === item.href || pathname.startsWith(`${item.href}/`)
     );
-    if (active && (active.group === "hardware" || active.group === "system")) {
-      setOpenGroups((prev) => (prev[active.group] ? prev : { ...prev, [active.group]: true }));
+    if (active) {
+      setOpenGroups((prev) => (prev[active.moduleId] ? prev : { ...prev, [active.moduleId]: true }));
     }
   }, [pathname]);
 
@@ -324,8 +329,9 @@ export function EigeniaShell({ children }: { children: React.ReactNode }) {
         <nav className="flex flex-1 flex-col gap-3 overflow-y-auto p-2">
           {/* Pinned Favorites Section */}
           {(() => {
+            const visibleItems = NAV_ITEMS.filter((i) => isRouteActive(i.href));
             const favItems = favorites
-              .map((href) => NAV_ITEMS.find((i) => i.href === href))
+              .map((href) => visibleItems.find((i) => i.href === href))
               .filter((i): i is NavItem => Boolean(i));
 
             const renderNavRow = (item: NavItem, inFavSection: boolean) => {
@@ -404,37 +410,47 @@ export function EigeniaShell({ children }: { children: React.ReactNode }) {
                   </div>
                 )}
 
-                {NAV_GROUPS.map((grp) => {
-                  const groupItems = NAV_ITEMS.filter((i) => i.group === grp.id);
-                  const isOpen = !grp.collapsible || openGroups[grp.id];
+                {STUDIO_MODULES.filter((mod) => activeModules.includes(mod.id)).map((mod) => {
+                  const groupItems = visibleItems.filter((i) => i.moduleId === mod.id);
+                  if (groupItems.length === 0) return null;
+                  const isOpen = openGroups[mod.id] ?? true;
                   return (
-                    <div key={grp.id} className="space-y-0.5">
+                    <div key={mod.id} className="space-y-0.5">
                       {!collapsed && (
-                        grp.collapsible ? (
-                          <button
-                            type="button"
-                            onClick={() =>
-                              setOpenGroups((prev) => ({ ...prev, [grp.id]: !prev[grp.id] }))
-                            }
-                            className="flex w-full cursor-pointer items-center justify-between px-2 py-1 font-mono text-[10px] font-semibold uppercase tracking-wider text-slate-400 hover:text-white"
-                          >
-                            <span>{grp.title}</span>
-                            {isOpen ? (
-                              <ChevronDown className="h-3 w-3" />
-                            ) : (
-                              <ChevronRight className="h-3 w-3" />
-                            )}
-                          </button>
-                        ) : (
-                          <div className="px-2 pb-0.5 font-mono text-[10px] font-semibold uppercase tracking-wider text-slate-400">
-                            {grp.title}
-                          </div>
-                        )
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setOpenGroups((prev) => ({ ...prev, [mod.id]: !(prev[mod.id] ?? true) }))
+                          }
+                          title={mod.tagline}
+                          className="flex w-full cursor-pointer items-center justify-between px-2 py-1 font-mono text-[10px] font-semibold uppercase tracking-wider text-slate-400 hover:text-white"
+                        >
+                          <span className="truncate">{mod.shortTitle}</span>
+                          {isOpen ? (
+                            <ChevronDown className="h-3 w-3 shrink-0" />
+                          ) : (
+                            <ChevronRight className="h-3 w-3 shrink-0" />
+                          )}
+                        </button>
                       )}
                       {(collapsed || isOpen) && groupItems.map((item) => renderNavRow(item, false))}
                     </div>
                   );
                 })}
+
+                {!collapsed && (
+                  <button
+                    type="button"
+                    onClick={() => setDrawerOpen(true)}
+                    className="mt-1 flex w-full cursor-pointer items-center justify-between rounded-md border border-dashed border-eigenia-sky/35 bg-eigenia-sky/5 px-2.5 py-1.5 font-mono text-[10px] font-semibold text-eigenia-sky transition hover:border-eigenia-sky hover:bg-eigenia-sky/15"
+                  >
+                    <span className="flex items-center gap-1.5">
+                      <Layers className="h-3.5 w-3.5" />
+                      Modules ({activeModules.length}/5)
+                    </span>
+                    <span className="text-[9px] uppercase text-eigenia-muted">+ Configure</span>
+                  </button>
+                )}
               </>
             );
           })()}
@@ -639,7 +655,17 @@ export function EigeniaShell({ children }: { children: React.ReactNode }) {
               </select>
             </div>
 
-            {/* Compact ⌘K Command Palette Trigger Pill */}
+            {/* Compact Modules Activator & ⌘K Command Palette Triggers */}
+            <button
+              type="button"
+              onClick={() => setDrawerOpen(true)}
+              title={`Configure active workspace modules (${activePreset})`}
+              className="inline-flex h-7 cursor-pointer items-center gap-1.5 rounded-md border border-eigenia-sky/40 bg-eigenia-sky/10 px-2.5 font-mono text-[10px] font-semibold text-eigenia-sky transition-colors hover:bg-eigenia-sky/20"
+            >
+              <Layers className="h-3 w-3" />
+              <span>Modules ({activeModules.length}/5)</span>
+            </button>
+
             <button
               type="button"
               onClick={() =>
@@ -796,10 +822,11 @@ export function EigeniaShell({ children }: { children: React.ReactNode }) {
             isRos2 && "bg-eigenia-orange/[0.08] ring-1 ring-inset ring-eigenia-orange/30"
           )}
         >
-          {children}
+          <ModuleGate>{children}</ModuleGate>
         </main>
       </div>
       <CommandPalette />
+      <ModuleActivatorDrawer />
     </div>
   );
 }

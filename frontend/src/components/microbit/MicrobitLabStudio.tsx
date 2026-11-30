@@ -1,6 +1,7 @@
 "use client";
 
 import React, { useCallback, useEffect, useRef, useState } from "react";
+import dynamic from "next/dynamic";
 import {
   Activity,
   AlertTriangle,
@@ -49,6 +50,11 @@ import { ComponentToolbar } from "@/components/microbit/ComponentToolbar";
 import { ElectronicSchematicView } from "@/components/microbit/ElectronicSchematicView";
 import { CadStudioPanel } from "@/components/microbit/CadStudioPanel";
 import { VirtualSensorWorkbench } from "@/components/microbit/VirtualSensorWorkbench";
+
+const PcbFabricationPanel = dynamic(
+  () => import("@/components/microbit/PcbFabricationPanel").then((m) => m.PcbFabricationPanel),
+  { ssr: false }
+);
 import {
   StudioStageRail,
   type BottomWorkbenchTab,
@@ -1983,31 +1989,37 @@ export function MicrobitLabStudio(): React.JSX.Element {
                 </div>
               )}
 
-              {/* TAB 4: PROTOTYPE PACK (CadStudioPanel focused directly on Tab 4) */}
+              {/* TAB 4: PROTOTYPE PACK (CadStudioPanel focused directly on Tab 4 + Gated Carrier PCB Panel) */}
               {bottomTab === "pack" && project.cad_document && (
-                <CadStudioPanel
-                  projectId={project.id}
-                  forcedTab="pack"
-                  cadDoc={project.cad_document}
-                  materials={cadMaterials}
-                  printers={cadPrinters}
-                  dfm={cadDfm}
-                  prototypeSummary={prototypeSummary}
-                  collisionReport={collisionReport}
-                  selectedFeatureId={selectedCadFeatureId}
-                  showOverhangHeatmap={showOverhangHeatmap}
-                  busy={busy}
-                  onSelectFeature={(id) => setSelectedCadFeatureId(id)}
-                  onUpdateCadDoc={handleUpdateCadDoc}
-                  onToggleOverhangHeatmap={() => setShowOverhangHeatmap((v) => !v)}
-                  onCheckCollisions={() => void handleCheckCollisions()}
-                  onAutoClearCollisions={() => void handleAutoClearCollisions()}
-                  onBuildProCase={() => void handleBuildProCase()}
-                  onImportMesh={(f, op) => void handleImportCadMesh(f, op)}
-                  onAddPhotoFeature={(p) => void handleAddPhotoCadFeature(p)}
-                  onExportCad={(fmt) => void handleExportCad(fmt)}
-                  onExportPrototypeZip={() => void handleExportPrototypeZip()}
-                />
+                <>
+                  <CadStudioPanel
+                    projectId={project.id}
+                    forcedTab="pack"
+                    cadDoc={project.cad_document}
+                    materials={cadMaterials}
+                    printers={cadPrinters}
+                    dfm={cadDfm}
+                    prototypeSummary={prototypeSummary}
+                    collisionReport={collisionReport}
+                    selectedFeatureId={selectedCadFeatureId}
+                    showOverhangHeatmap={showOverhangHeatmap}
+                    busy={busy}
+                    onSelectFeature={(id) => setSelectedCadFeatureId(id)}
+                    onUpdateCadDoc={handleUpdateCadDoc}
+                    onToggleOverhangHeatmap={() => setShowOverhangHeatmap((v) => !v)}
+                    onCheckCollisions={() => void handleCheckCollisions()}
+                    onAutoClearCollisions={() => void handleAutoClearCollisions()}
+                    onBuildProCase={() => void handleBuildProCase()}
+                    onImportMesh={(f, op) => void handleImportCadMesh(f, op)}
+                    onAddPhotoFeature={(p) => void handleAddPhotoCadFeature(p)}
+                    onExportCad={(fmt) => void handleExportCad(fmt)}
+                    onExportPrototypeZip={() => void handleExportPrototypeZip()}
+                  />
+                  <PcbFabricationPanel
+                    projectId={project.id}
+                    revisionKey={(project.attachments?.length ?? 0) * 31 + (project.wiring?.wiring_steps?.length ?? 0)}
+                  />
+                </>
               )}
             </CardContent>
           </Card>

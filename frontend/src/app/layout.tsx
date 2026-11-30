@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 import { Inter, JetBrains_Mono } from "next/font/google";
 import "./globals.css";
+import { StudioModuleProvider } from "@/context/StudioModuleContext";
 import { StudioProvider } from "@/context/StudioContext";
 import { EigeniaShell } from "@/components/layout/EigeniaShell";
 
@@ -17,9 +18,11 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
   return (
     <html lang="en" className={`dark ${inter.variable} ${jetbrainsMono.variable}`}>
       <body className="min-h-screen bg-eigenia-obsidian font-sans text-eigenia-ink antialiased">
-        <StudioProvider>
-          <EigeniaShell>{children}</EigeniaShell>
-        </StudioProvider>
+        <StudioModuleProvider>
+          <StudioProvider>
+            <EigeniaShell>{children}</EigeniaShell>
+          </StudioProvider>
+        </StudioModuleProvider>
       </body>
     </html>
   );

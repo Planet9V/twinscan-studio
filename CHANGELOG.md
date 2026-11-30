@@ -4,6 +4,20 @@ All notable changes to **Eigenia // TwinScan Studio** are documented in this fil
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [2.5.0] - 2026-11-29
+
+### Added
+- **Pillar 1 — Activatable Modular Shell (`GET/PUT /api/studio/modules`, `POST /api/studio/modules/preset`):**
+  - Grouped all 19 routes and feature panels into **5 toggleable Modules + 22 Submodules** (`Robot Ops & Telemetry`, `3D Spatial Twin & SLAM`, `Hardware, EDA & Fabrication`, `AI Vision, Voice & Knowledge`, `Core System & Governance`) in `src/api/routes_modules.py` and `frontend/src/config/studioModules.ts`.
+  - Added 5 one-click Workspace Profiles (`Guided Starter` default, `Hardware Maker`, `Robot Operator`, `Spatial Scanner`, `Full Studio`), `ModuleActivatorDrawer`, `ModuleGate`, dynamic `CommandPalette`, and `StudioContext` background robotics poller gating when `Robot Ops` / `Spatial` are inactive.
+  - Renamed `/microbit` menu label to **"Hardware & CAD Lab"**.
+- **Pillar 2 — Telemetry Session Recorder & Pure-Python Foxglove `.mcap` Playback (`/playback`):**
+  - Built zero-dependency MCAP v0 writer/reader (`src/telemetry/mcap_writer.py`) and session recorder (`src/telemetry/recorder.py`) wired into `TwinScanRuntimeState.process_scan` (`src/api/state.py`).
+  - Added `/api/telemetry/*` REST API (`src/api/routes_telemetry.py`) with live start/stop recording, 15s deterministic demo mission generator, `.mcap` export/import, and synchronized 2D LiDAR + multi-channel sparkline + `PolicyGate` event playback cockpit at `/playback`.
+- **Pillar 3 — 2-Layer Carrier PCB Auto-Router, RS-274X Gerbers & KiCad Export:**
+  - Built `src/microbit/pcb_exporter.py` with automatic carrier footprint placement, 2-layer orthogonal Manhattan router (`F.Cu`/`B.Cu` + vias), deterministic JLCPCB DRC, RS-274X Gerber + Excellon NC drill `.zip` (`bom_jlcpcb.csv`, `cpl_jlcpcb.csv`), and editable KiCad `.kicad_pcb` export.
+  - Added `/api/microbit/projects/{id}/pcb/{layout,gerbers.zip,kicad}`, bundled `PCB_Fabrication/` into the Maker Release `.ZIP`, and added interactive 2D layer viewer `PcbFabricationPanel.tsx` gated by the `pcb_fabrication` submodule.
+
 ## [2.4.0] - 2026-11-29
 
 ### Added

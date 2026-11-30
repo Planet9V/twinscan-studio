@@ -1,10 +1,10 @@
 # Product Marketing Context
 
-*Last updated: 2026-11-29 (v2.4.0)*
+*Last updated: 2026-11-29 (v2.5.0)*
 
 ## Product Overview
-**One-liner:** One local-first Docker workbench to drive real robots, scan rooms into exportable 3D digital twins, and design-to-print Raspberry Pi / micro:bit hardware with a policy-gated AI engineering copilot.
-**What it does:** TwinScan Studio unifies ROS 2 robot control, live LD19 LiDAR + camera 3D room reconstruction, multi-camera overwatch, and an end-to-end 3D Hardware/EDA/CSG CAD studio inside one self-hosted Next.js 16 + FastAPI browser workspace. Its `v2.4.0` 4-pillar architecture adds a 28-tool AI copilot grounded in hybrid Postgres `pgvector` + Neo4j 5 RAG, multimodal 3D visual review, datasheet-to-part extraction, and a PAM-grade `PolicyGate` airlock with JIT approval leases and a SHA-256 hash-chained audit ledger.
+**One-liner:** One modular, local-first Docker workbench to drive real robots, replay `.mcap` telemetry, scan rooms into exportable 3D digital twins, and design-to-fab Raspberry Pi / micro:bit enclosures + 2-layer Carrier PCBs with a policy-gated AI copilot.
+**What it does:** TwinScan Studio unifies ROS 2 robot control, Foxglove-compatible `.mcap` telemetry playback, live LD19 LiDAR + camera 3D room reconstruction, multi-camera overwatch, and an end-to-end 3D Hardware/EDA/CAD + 2-layer RS-274X Gerber/KiCad PCB studio inside 5 activatable workspace modules (`Guided Starter`, `Hardware Maker`, `Robot Operator`, `Spatial Scanner`, `Full Studio`). Its `PolicyGate` airlock, 28-tool copilot, multimodal 3D visual review, and hybrid `pgvector` + Neo4j RAG run locally with zero cloud lock-in.
 **Product category:** Local-First Robotics Digital Twin & AI Hardware Prototyping Studio (bridging Robotics Ops/Visualization and AI CAD/EDA).
 **Product type:** Self-hosted Open-Source Software (Apache 2.0) deployed locally via Docker Compose (`Python 3.13` / `Next.js 16` / `PostgreSQL 18 + pgvector` / `Neo4j 5`).
 **Business model:** Open-source core (Apache 2.0) + 50-spot Early Bird Maker Founders pass; commercial expansion path via Pro/Team self-hosted hardware packs, enterprise PAM/audit compliance packs, and managed team sync.
@@ -48,11 +48,11 @@
 
 ## Differentiation
 **Key differentiators:**
-- **Full-Loop Vertical Integration (`18` Workspaces):** Live ROS 2 control + 2.16 cm LiDAR room fusion + Multi-Cam Overwatch + KiCad-style ERC Schematic + `manifold3d`/`build123d` CAD + BOM/Wire/SVG release in one Apache-2.0 stack.
+- **Activatable Modular Workspace (`5` Modules, `19` Workspaces, `5` Presets):** Live ROS 2 control + Foxglove `.mcap` Telemetry Playback + 2.16 cm LiDAR room fusion + Multi-Cam Overwatch + KiCad-style ERC Schematic + `manifold3d`/`build123d` CAD + 2-Layer Carrier PCB Gerber/KiCad export—toggleable by workflow with lazy loading and robot poller gating.
 - **PAM-Grade AI Safety Airlock (`PolicyGate` + Hash-Chained `AuditStore`):** Every AI tool and CLI call runs through risk tiers (`read` / `mutate_sim` / `privileged_hw`), ERC validation, E-STOP overrides, `<untrusted_*>` prompt-injection firewalls, JIT leases, and a SHA-256 hash-chained Postgres audit ledger (`/api/policy/audit/verify`).
 - **Multimodal Critic + Sandboxed Datasheet-to-Part:** One-click Three.js **AI Visual Review** paired with 1-click fixes (`ProactiveFixBanner`) plus safe datasheet-to-custom-part + driver synthesis.
 - **Local-First on Any Laptop (`$0`, Apache 2.0):** Zero mandatory cloud accounts; runs on Mac, Linux, or Windows WSL2 without an RTX GPU, and falls back to built-in simulator mode with zero physical hardware attached.
-**How we do it differently:** Instead of bolting disconnected AI chatbots onto separate apps, v2.4.0 unifies 28 typed Hardware/CAD/Robot tools, a centralized `PolicyGate`, shared React copilot primitives (`AgentTraceCard`, `StepUpApprovalModal`, `ProactiveFixBanner`, `StudioFlowShell`), and a Bronze→Silver→Gold `pgvector` + Neo4j RAG pipeline.
+**How we do it differently:** v2.5.0 organizes 19 routes and heavy panels into 5 activatable modules + 22 submodules on top of our 28-tool `TwinScanToolRegistry`, centralized `PolicyGate`, shared React copilot primitives (`AgentTraceCard`, `StepUpApprovalModal`, `ProactiveFixBanner`), pure-Python MCAP & Gerber/KiCad engines, and hybrid `pgvector` + Neo4j RAG pipeline.
 **Why that's better:** Makers iterate faster than using 5 separate tools, while robotics labs get deterministic engineering checks and cryptographic accountability before an AI touches hardware.
 **Why customers choose us:** They own the hardware, the data, the 3D models, and the safety policies—at `$0` license cost and three Docker commands.
 
@@ -102,18 +102,19 @@
 **Metrics:**
 - `2.16 cm` 3D room fusion RMSE (129 live LD19 rays + Depth Anything V2)
 - `5.0–6.9 Hz` live LD19 LiDAR stream with `0` timeouts via deduplicated SSH/ROS2 launch
-- `28` unified policy-gated tools (`12` Hardware/CAD + `16` Robot MCP)
-- `263` unit/API `pytest` tests + `30` AI/security eval scenarios passing (`0` failures), plus `0` TypeScript errors across `18` Next.js 16 routes
+- `28` unified policy-gated tools (`12` Hardware/CAD + `16` Robot MCP) across `5` activatable Studio Modules (`22` submodules, `5` presets)
+- `272` unit/API `pytest` tests + `30` AI/security eval scenarios passing (`0` failures), plus `0` TypeScript errors across `19` Next.js 16 routes
+- Standards-compliant Foxglove `.mcap` recording/playback (`/playback`) and JLCPCB-ready 2-layer RS-274X Gerber + `.kicad_pcb` carrier board fabrication
 - `0` mandatory cloud accounts or RTX GPUs required
 **Customers:** Built and validated end-to-end on Hiwonder PuppyPi Pro (Raspberry Pi 5), BBC micro:bit v2.2, and multi-camera USB/Mac/Pi5 rigs.
 **Value themes:**
 | Theme | Proof |
 |-------|-------|
-| Local-first reliability | Runs locally via Docker Compose (`backend`, `frontend`, `pg18`, `neo4j`); local camera, Piper TTS, and Whisper STT run offline |
-| Manufacturing precision | Watertight `manifold3d` CSG booleans, ISO-10303-21 `.STEP` via `build123d`, stepped tongue-and-groove split-lids, `1:1 .SVG` drill template |
+| Modular clarity & focus | 5 activatable Modules + 5 presets (`Guided Starter`, `Hardware Maker`, `Robot Operator`, `Spatial Scanner`, `Full Studio`) with lazy bundle loading and polling gate |
+| Local-first telemetry & fab | Pure-Python Foxglove `.mcap` playback + 2-layer Carrier PCB RS-274X Gerbers & KiCad export alongside `manifold3d`/`build123d` CAD |
 | Governed AI agency | Bounded 6-step tool loop, `<untrusted_*>` wrappers, `StepUpApprovalModal` JIT leases, and live SHA-256 `/api/policy/audit/verify` |
 
 ## Goals
 **Business goal:** Establish TwinScan Studio as the flagship open-source, policy-gated local workbench for makers, robotics labs, and physical-AI developers—converting GitHub visitors into active Docker self-hosters and Early Bird Maker Founders.
-**Conversion action:** Run the 3-command Docker Compose quick-start (`git clone` -> `cp .env.example .env` -> `docker compose up -d --build`) and open `/microbit`, `/twin`, or `/welcome#early-bird`.
-**Current metrics:** `v2.4.0` shipped on `main` and GitHub Releases (`0ab5926`), 4 Docker services live, `293` passing automated tests/evals (`263` pytest + `30` eval).
+**Conversion action:** Run the 3-command Docker Compose quick-start (`git clone` -> `cp .env.example .env` -> `docker compose up -d --build`) and pick a Studio Profile on `/` (`/microbit`, `/playback`, `/twin`, or `/welcome#early-bird`).
+**Current metrics:** `v2.5.0` shipped on `main` and GitHub Releases, 4 Docker services live, `302` passing automated tests/evals (`272` pytest + `30` eval).

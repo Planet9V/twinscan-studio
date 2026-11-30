@@ -771,4 +771,14 @@ def build_prototype_release_zip(project: Dict[str, Any]) -> Tuple[bytes, str]:
                 except Exception as exc:
                     sys.stderr.write(f"[prototype_pack] STEP export skipped: {exc}\n")
 
+        try:
+            from src.microbit.pcb_exporter import export_gerbers_zip, export_kicad_pcb
+
+            gerber_bytes, _ = export_gerbers_zip(project)
+            kicad_txt, _ = export_kicad_pcb(project)
+            zf.writestr("PCB_Fabrication/gerbers_jlcpcb.zip", gerber_bytes)
+            zf.writestr("PCB_Fabrication/carrier_board.kicad_pcb", kicad_txt)
+        except Exception as exc:
+            sys.stderr.write(f"[prototype_pack] PCB fabrication export skipped: {exc}\n")
+
     return zbuf.getvalue(), f"{safe_name}_prototype_pack.zip"

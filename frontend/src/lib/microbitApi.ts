@@ -629,6 +629,70 @@ export function getMountingTemplateSvgUrl(projectId: string): string {
   return `${API_URL}/api/microbit/projects/${encodeURIComponent(projectId)}/prototype/template.svg`;
 }
 
+export interface CarrierPcbLayout {
+  ok: boolean;
+  board: {
+    name: string;
+    board_id: string;
+    width_mm: number;
+    height_mm: number;
+    thickness_mm: number;
+    layers: number;
+    finish: string;
+  };
+  nets: Array<{ id: number; name: string }>;
+  mounting_holes: Array<{ id: string; x_mm: number; y_mm: number; drill_mm: number; pad_mm: number }>;
+  footprints: Array<{
+    ref: string;
+    value: string;
+    footprint: string;
+    x_mm: number;
+    y_mm: number;
+    width_mm: number;
+    height_mm: number;
+    layer: string;
+    pads: Array<{
+      num: string;
+      pin: string;
+      net: string;
+      net_id: number;
+      x_mm: number;
+      y_mm: number;
+      drill_mm: number;
+      size_mm: number;
+      shape: string;
+    }>;
+  }>;
+  traces: Array<{
+    net: string;
+    net_id: number;
+    layer: "F.Cu" | "B.Cu" | string;
+    width_mm: number;
+    x1_mm: number;
+    y1_mm: number;
+    x2_mm: number;
+    y2_mm: number;
+  }>;
+  vias: Array<{ net: string; net_id: number; x_mm: number; y_mm: number; size_mm: number; drill_mm: number }>;
+  drc: {
+    status: "PASS" | "WARN" | "FAIL" | string;
+    rules: Array<{ rule: string; limit: number; measured: number; status: string }>;
+    stats: { footprints: number; pads: number; traces: number; vias: number; unrouted: number };
+  };
+}
+
+export async function fetchProjectPcbLayout(projectId: string): Promise<CarrierPcbLayout> {
+  return mbReq<CarrierPcbLayout>(`/api/microbit/projects/${encodeURIComponent(projectId)}/pcb/layout`);
+}
+
+export function getProjectGerbersZipUrl(projectId: string): string {
+  return `${API_URL}/api/microbit/projects/${encodeURIComponent(projectId)}/pcb/gerbers.zip`;
+}
+
+export function getProjectKicadPcbUrl(projectId: string): string {
+  return `${API_URL}/api/microbit/projects/${encodeURIComponent(projectId)}/pcb/kicad`;
+}
+
 export async function deleteMicrobitProject(projectId: string): Promise<{ ok: boolean }> {
   return mbReq(`/api/microbit/projects/${encodeURIComponent(projectId)}`, { method: "DELETE" });
 }

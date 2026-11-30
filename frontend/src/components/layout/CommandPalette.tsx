@@ -12,10 +12,13 @@ import {
   Database,
   Gamepad2,
   LayoutDashboard,
+  Layers,
+  Map,
   MapPin,
   Mic,
   Network,
   OctagonAlert,
+  Play,
   Radar,
   Rocket,
   Route,
@@ -27,6 +30,7 @@ import {
 } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { useStudio } from "@/context/StudioContext";
+import { useStudioModules } from "@/context/StudioModuleContext";
 import { cn } from "@/lib/utils";
 
 interface PaletteItem {
@@ -62,6 +66,7 @@ export function CommandPalette(): React.JSX.Element | null {
     setUiRosPreview,
     handleGlobalEstop,
   } = useStudio();
+  const { isRouteActive, activateRoute, setDrawerOpen } = useStudioModules();
 
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState("");
@@ -101,8 +106,13 @@ export function CommandPalette(): React.JSX.Element | null {
   const items = useMemo<PaletteItem[]>(() => {
     const go = (href: string) => {
       setOpen(false);
+      if (!isRouteActive(href.split("?")[0])) {
+        void activateRoute(href.split("?")[0]).finally(() => router.push(href));
+        return;
+      }
       router.push(href);
     };
+    const routeBadge = (href: string) => (isRouteActive(href) ? href : `${href} · Activate`);
 
     const pageItems: PaletteItem[] = [
       {
@@ -244,6 +254,46 @@ export function CommandPalette(): React.JSX.Element | null {
         icon: <Settings2 className="h-4 w-4 text-eigenia-orange" />,
         badge: "/config",
         onSelect: () => go("/config"),
+      },
+      {
+        id: "page-microbit",
+        group: "Pages",
+        label: "Hardware & CAD Lab",
+        subtitle: "Pi 5 / micro:bit / PuppyPi EDA schematic, manifold3d/STEP CAD & Carrier PCB Gerbers",
+        keywords: "hardware cad lab microbit pi5 eda schematic step stl gerber kicad pcb copilot /microbit",
+        icon: <Cpu className="h-4 w-4 text-eigenia-orange" />,
+        badge: routeBadge("/microbit"),
+        onSelect: () => go("/microbit"),
+      },
+      {
+        id: "page-playback",
+        group: "Pages",
+        label: "Telemetry Playback (.mcap)",
+        subtitle: "Scrub recorded LiDAR rays, waveforms, PolicyGate timeline pins & export Foxglove .mcap",
+        keywords: "telemetry playback mcap foxglove record replay timeline lidar battery /playback",
+        icon: <Play className="h-4 w-4 text-emerald-400" />,
+        badge: routeBadge("/playback"),
+        onSelect: () => go("/playback"),
+      },
+      {
+        id: "page-slam",
+        group: "Pages",
+        label: "SLAM Mapping",
+        subtitle: "Live ROS 2 occupancy-grid SLAM & 1-click 3D Twin .glb export",
+        keywords: "slam mapping ros2 ld19 occupancy grid /slam",
+        icon: <Map className="h-4 w-4 text-eigenia-amber" />,
+        badge: routeBadge("/slam"),
+        onSelect: () => go("/slam"),
+      },
+      {
+        id: "page-room-studio",
+        group: "Pages",
+        label: "Room Twin Studio",
+        subtitle: "Photo-to-3D PBR room composer with vision boxing & Ghost Camera coach",
+        keywords: "room studio photo 3d glb 3dgs vision /room-studio",
+        icon: <Layers className="h-4 w-4 text-eigenia-sky" />,
+        badge: routeBadge("/room-studio"),
+        onSelect: () => go("/room-studio"),
       },
       {
         id: "page-wiki",
@@ -510,6 +560,19 @@ export function CommandPalette(): React.JSX.Element | null {
 
     const quickActionItems: PaletteItem[] = [
       {
+        id: "act-modules",
+        group: "Quick Actions",
+        label: "Configure Studio Modules & Presets",
+        subtitle: "Activate or deactivate Robot Ops, Spatial 3D, Hardware/CAD, PCB & AI modules",
+        keywords: "modules presets hardware maker robot operator spatial scanner configure",
+        icon: <Layers className="h-4 w-4 text-eigenia-sky" />,
+        badge: "MODULES",
+        onSelect: () => {
+          setOpen(false);
+          setDrawerOpen(true);
+        },
+      },
+      {
         id: "act-ros2",
         group: "Quick Actions",
         label: "Switch UI Preview → ROS 2 (Orange Mode)",
@@ -561,6 +624,9 @@ export function CommandPalette(): React.JSX.Element | null {
     setActiveRobotId,
     setUiRosPreview,
     handleGlobalEstop,
+    isRouteActive,
+    activateRoute,
+    setDrawerOpen,
     router,
   ]);
 

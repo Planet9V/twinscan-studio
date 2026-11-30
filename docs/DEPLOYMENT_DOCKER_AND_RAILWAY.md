@@ -1,8 +1,17 @@
-# Deploying Eigenia TwinScan Studio: macOS, Windows 11 (WSL 2), Linux / Pi 5, and Railway
+# Deploying Eigenia TwinScan Studio v2.5.0: macOS, Windows 11 (WSL 2), Linux / Pi 5, and Railway
 
-Eigenia TwinScan Studio runs as a portable Docker Compose stack (`docker-compose.yml`) with **PostgreSQL 18 (`pgvector`)**, **Neo4j 5 Community**, the **FastAPI backend (`Dockerfile.backend`)**, the **Next.js 16 frontend (`Dockerfile.frontend`)**, and an optional **`openclaw-gateway`** sidecar (`--profile openclaw`).
+![Version](https://img.shields.io/badge/TwinScan_Studio-v2.5.0-e05a10?style=flat-square)
+![Stack](https://img.shields.io/badge/Stack-FastAPI_%7C_Next.js_16_%7C_PG18_pgvector_%7C_Neo4j_5-0ea5e9?style=flat-square)
+![API](https://img.shields.io/badge/OpenAPI-247_Paths_%7C_20_Routers-10b981?style=flat-square)
+
+Eigenia TwinScan Studio **v2.5.0** runs as a portable 4-container Docker Compose stack (`docker-compose.yml`) with **PostgreSQL 18 (`pgvector`)**, **Neo4j 5 Community**, the **FastAPI backend (`Dockerfile.backend`)**, the **Next.js 16 frontend (`Dockerfile.frontend`)**, and an optional **`openclaw-gateway`** sidecar (`--profile openclaw`).
 
 All operational secrets live encrypted inside PostgreSQL 18 via `/config` rather than in `.env` files or cloud environment dashboards, so moving the stack between a MacBook, a Windows 11 workstation, a Raspberry Pi 5 server, or Railway takes a single database dump.
+
+> **New in v2.5.0:**
+> - **Activatable Studio Modules API (`/api/studio/modules`):** Persists the 5 workspace modules, 22 submodules, and 5 presets (`guided_starter`, `hardware_maker`, `robot_operator`, `spatial_scanner`, `full_studio`) directly in PostgreSQL so unused robot polling loops stay paused when disabled (`src/api/routes_modules.py`).
+> - **Foxglove MCAP Telemetry Recording & Playback (`/api/telemetry/*`):** Streams live/simulated LiDAR, pose, battery, and PolicyGate events to gzipped JSONL and pure-Python Foxglove-compatible `.mcap` v0 archives (`src/api/routes_telemetry.py`).
+> - **PolicyGate Governance, JIT Leases & Hybrid pgvector RAG (`/api/policy/*`):** Stores SHA-256 hash-chained audit logs in monthly-partitioned `studio_audit_events` (RLS enabled), ephemeral ZSP `pam_jit_leases`, and 64-D HNSW cosine vectors in `studio_knowledge_chunks` (`src/api/routes_policy.py`, `src/db/audit_store.py`, `src/data/knowledge_pipeline.py`).
 
 ---
 
@@ -49,17 +58,29 @@ docker compose up -d --build
 docker compose --profile openclaw up -d --build
 ```
 
-Verify the stack:
+Verify the stack and v2.5.0 endpoints:
 ```bash
 docker ps --format "table {{.Names}}\t{{.Status}}\t{{.Ports}}"
 curl -s http://localhost:8000/health | python3 -m json.tool
+curl -s http://localhost:8000/api/studio/modules | python3 -m json.tool | head -n 25
+curl -s http://localhost:8000/api/telemetry/status | python3 -m json.tool
+curl -s http://localhost:8000/api/policy/audit/verify | python3 -m json.tool
 ```
 
 Open:
-- **Studio UI:** `http://localhost:3000`
+- **Studio UI (Mission Control):** `http://localhost:3000`
+- **Telemetry Playback (`.mcap`):** `http://localhost:3000/playback`
+- **Hardware, CAD & Carrier PCB Lab:** `http://localhost:3000/microbit`
 - **Maker Showcase:** `http://localhost:3000/welcome`
 - **Secrets & Admin Config:** `http://localhost:3000/config`
 - **Portable HTTP MCP Endpoint:** `http://localhost:8000/api/agent/mcp` (inside Docker: `http://backend:8000/api/agent/mcp`)
+
+> **Docker Disk & Build-Cache Hygiene:** Repeated `--build` runs accumulate BuildKit layers inside Docker Desktop's virtual disk (`Docker.raw` / `ext4.vhdx`). Reclaim dangling build cache safely without touching your `pg18_data`, `neo4j_data`, `backend_data`, or `twinscan_models` volumes:
+> ```bash
+> docker system df
+> docker builder prune -f
+> ```
+> If a frontend rebuild ever hits corrupted `.next/*.json` artifacts, run `docker compose build --no-cache frontend && docker compose up -d frontend`.
 
 > **Direct macOS USB LiDAR note:** Docker Desktop on macOS cannot attach `/dev/cu.usbserial-*` directly into Linux containers. When the LD19 LiDAR is plugged into PuppyPi Pro over Wi-Fi, no host bridge is needed; if you plug an LD19 directly into your MacBook, run `.venv/bin/python -m src.bridge.mac_serial_bridge --ws-url ws://localhost:8000/api/lidar/ingest`.
 
@@ -95,6 +116,7 @@ docker compose --profile openclaw up -d --build
 Verify from Ubuntu WSL or Windows PowerShell:
 ```bash
 curl -s http://localhost:8000/health
+curl -s http://localhost:8000/api/policy/audit/verify
 ```
 
 ### Step 3: Verify LAN Reachability to PuppyPi Pro (`192.168.1.119`)
@@ -117,7 +139,7 @@ for port in (22, 8080, 9090):
 If Windows Defender Firewall prompts on first run, allow **Private networks** for Docker Desktop / `vEthernet (WSL)`.
 
 ### Step 4: Migrate Everything From MacBook to Windows 11 (`pg_dump` -> `psql`)
-Because rooms, 3D scene panels, JPEG textures, PBR normal maps, `.glb` files, Spatial Memory sightings, known-person face vectors, inventory, blueprints, and Fernet-encrypted secrets all live in PostgreSQL 18, migrating your MacBook state to Windows 11 takes two commands:
+Because rooms, 3D scene panels, JPEG textures, PBR normal maps, `.glb` files, Spatial Memory sightings, known-person face vectors, inventory, blueprints, `studio_audit_events`, `pam_jit_leases`, `studio_knowledge_chunks`, and Fernet-encrypted secrets all live in PostgreSQL 18, migrating your MacBook state to Windows 11 takes two commands:
 
 **1. Export on MacBook:**
 ```bash
@@ -135,7 +157,7 @@ cd ~/twinscan-studio
 # Ensure Postgres is up first
 docker compose up -d postgres
 
-# Restore the full database (rooms, 3D panels, stored_files, sightings, encrypted settings)
+# Restore the full database (rooms, 3D panels, stored_files, sightings, audit chain, encrypted settings)
 docker exec -i eigenia-twinscan-pg18 psql \
   -U twinscan \
   -d eigenia_twinscan \
@@ -150,7 +172,7 @@ docker compose up -d --build
 
 ## 4. Linux Server or 2nd Raspberry Pi 5 (ARM64 / x86_64)
 
-Both `Dockerfile.backend` (`python:3.13-slim`) and `Dockerfile.frontend` (`node:22-slim`), along with `pgvector/pgvector:pg18` and `neo4j:5-community`, publish multi-arch `linux/amd64` and `linux/arm64` images.
+Both `Dockerfile.backend` (`python:3.13-slim`) and `Dockerfile.frontend` (`node:22-alpine`), along with `pgvector/pgvector:pg18` and `neo4j:5-community`, publish multi-arch `linux/amd64` and `linux/arm64` images.
 
 ### Install Docker Engine + Compose v2 (Debian / Ubuntu / Raspberry Pi OS 64-bit)
 ```bash
@@ -175,13 +197,13 @@ docker compose up -d --build
 docker compose --profile openclaw up -d --build
 ```
 
-On a **2nd Raspberry Pi 5 (8 GB)** acting as a dedicated lab server, ensure `PSU_MAX_CURRENT=5000` is set in EEPROM (`sudo rpi-eeprom-config`) and active cooling is installed before running continuous YOLO11n + Depth Anything V2 workloads.
+On a **2nd Raspberry Pi 5 (8 GB)** acting as a dedicated lab server, ensure `PSU_MAX_CURRENT=5000` is set in EEPROM (`sudo rpi-eeprom-config`) and active cooling is installed before running continuous YOLO11n + Depth Anything V2 workloads. Periodically run `docker builder prune -f` to keep SD/NVMe build cache bounded.
 
 ---
 
 ## 5. Railway (Cloud Docker Deployment)
 
-You can deploy TwinScan Studio to **Railway** as a 4-service (or 5-service with OpenClaw) Docker project with **zero application secrets stored in Railway Variables**.
+You can deploy TwinScan Studio v2.5.0 to **Railway** as a 4-service (or 5-service with OpenClaw) Docker project with **zero application secrets stored in Railway Variables**.
 
 ### Service Blueprint on Railway
 
@@ -189,9 +211,14 @@ You can deploy TwinScan Studio to **Railway** as a 4-service (or 5-service with 
 | :--- | :--- | :--- | :--- | :--- |
 | `postgres` | `pgvector/pgvector:pg18` | `/var/lib/postgresql` | Internal `5432` | `POSTGRES_DB`, `POSTGRES_USER`, `POSTGRES_PASSWORD` |
 | `neo4j` *(optional)* | `neo4j:5-community` | `/data` | Internal `7687` | `NEO4J_AUTH=neo4j/<strong_password>`, `NEO4J_PLUGINS=[]` |
-| `backend` | `Dockerfile.backend` | `/app/data` (models & cache) | Public `8000` | `DATABASE_URL=${{postgres.DATABASE_URL}}`, `NEO4J_URI=bolt://neo4j.railway.internal:7687`, `TWINSCAN_ENCRYPTION_KEY`, `TWINSCAN_ADMIN_TOKEN` |
+| `backend` | `Dockerfile.backend` | `/app/data` (models, uploads & `.mcap` sessions) | Public `8000` | `DATABASE_URL=${{postgres.DATABASE_URL}}`, `NEO4J_URI=bolt://neo4j.railway.internal:7687`, `TWINSCAN_ENCRYPTION_KEY`, `TWINSCAN_ADMIN_TOKEN` |
 | `frontend` | `Dockerfile.frontend` | None | Public `3000` | Build args & env: `NEXT_PUBLIC_API_URL=https://<backend-domain>`, `NEXT_PUBLIC_WS_URL=wss://<backend-domain>` |
 | `openclaw-gateway` *(optional)* | OpenClaw Docker image | `/home/node/.openclaw` | Internal `18789` | `TWINSCAN_API_URL=http://backend.railway.internal:8000`, `TWINSCAN_MCP_URL=http://backend.railway.internal:8000/api/agent/mcp` |
+
+### Key v2.5.0 API Endpoints on Railway
+- **`GET/PUT /api/studio/modules` & `POST /api/studio/modules/preset`** — Persist active modules/presets (`guided_starter`, `hardware_maker`, `robot_operator`, `spatial_scanner`, `full_studio`) per lab workspace.
+- **`/api/telemetry/*`** — Record, list, stream frames, import, and export Foxglove `.mcap` / `.jsonl` sessions (`/status`, `/recordings/start`, `/recordings/stop`, `/recordings/sample`, `/recordings/import`, `/recordings/{id}/export.mcap`).
+- **`/api/policy/*`** — Inspect PolicyGate tool registry (`/tools`), manage ephemeral JIT leases (`/leases`), audit events (`/audit`), verify SHA-256 chain continuity (`/audit/verify`), and query/reindex pgvector RAG (`/knowledge/search`, `/knowledge/reindex`).
 
 ### Hardening a Cloud Railway Deployment
 Never expose an unauthenticated robot control API to the public internet:
@@ -199,6 +226,7 @@ Never expose an unauthenticated robot control API to the public internet:
 2. Open `https://<frontend-domain>/config`, enter your admin token, and configure all runtime secrets inside PostgreSQL 18:
    - Click **Generate Strong Token** for **`openclaw_mcp_bearer_token`** and save it to PostgreSQL. Once saved, `POST /api/agent/mcp` and `POST /api/agent/execute` reject requests without `Authorization: Bearer <token>` (`HTTP 401`).
    - Add your optional `openrouter_api_key`, `openclaw_gateway_token`, and Telegram/Discord bot tokens in `/config` — none of them ever sit in Railway's environment panel.
+3. Verify PolicyGate audit chain health after deployment via `GET https://<backend-domain>/api/policy/audit/verify`.
 
 ### Bridging a Cloud Railway Backend Back to a Home-LAN PuppyPi Pro (Tailscale)
 Do **not** port-forward SSH (`:22`), `web_video_server` (`:8080`), or `rosbridge_websocket` (`:9090`) on your home router. Instead, connect the robot and cloud backend over a private **Tailscale** tailnet:

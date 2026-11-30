@@ -1,99 +1,162 @@
 ---
-title: "Complete Capabilities Deep-Dive"
-description: "Technical deep-dive across all 8 Eigenia TwinScan capability pillars with code citations, architecture diagrams, and verified Hiwonder PuppyPi Pro benchmarks."
+title: "TwinScan Studio v2.5.0 Capabilities Guide"
+description: "Complete v2.5.0 engineering breakdown across all 5 Studio Modules, 22 submodules, MCAP telemetry, 3D SLAM/Room Studio, 2-layer Carrier PCB fabrication, and 28-tool PolicyGate AI."
+category: "Capabilities"
+audience: "Makers, Hardware Engineers, Robotics Operators, Architects"
 ---
 
-# Complete Capabilities Deep-Dive
+# TwinScan Studio v2.5.0 Capabilities Guide
 
-Eigenia TwinScan unifies eight tightly integrated capabilities on top of a single local Docker runtime (`src/app/factory.py:119`). This guide explains **why** each capability exists, **how** it works in code, and **how** it runs live on the **Hiwonder PuppyPi Pro**.
+**TwinScan Studio v2.5.0** organizes `19` routes and `22` submodules into **5 Activatable Modules** (`src/api/routes_modules.py:15`, `frontend/src/config/studioModules.ts:45`). Each module solves a concrete engineering bottleneck—and stays cleanly out of your UI and polling loops until activated (`frontend/src/context/StudioModuleContext.tsx:233`).
 
-## Capability Matrix
+## 5-Module Capability Matrix
 
-| Capability | Primary UI Route | Core Backend Module(s) | Verified PuppyPi Pro Benchmark |
+| Module | Submodules & Routes | Core Backend Anchors | Verified Output / Benchmark |
 | --- | --- | --- | --- |
-| **1. 5-Pass 3D Room Fusion & Dual Engines** | `/twin` | `src/lidar/composite_enhancer.py:61`, `src/lidar/scene_reconstructor.py:1043` | `2.16 cm` LD19 RMSE, `1280×960` texture + PBR normal map + `.glb` |
-| **2. Live 2D Radar, Kalman & Orientation** | `/twin` | `src/api/state.py:37`, `src/lidar/motion_tracker.py:93` | `6.9–10 Hz` live `/scan`, `90°` forward lock, `2–20 Hz` polling |
-| **3. Autonomous Patrol, Explorer & RTH** | `/patrol` | `src/robot/patrol_engine.py:281`, `src/robot/explorer_engine.py:238` | 5-sector VFH, IMU yaw anchor, `<=25%` 2S LiPo RTH + AprilTag `#0` |
-| **4. AI Vision, Spatial Memory Pro & Sentry** | `/vision` | `src/vision/robot_ai_vision.py:274`, `src/robot/sentry_manager.py:75` | 6 CV modes (`YuNet/SFace`, `YOLO11n`, `TrackerMIL`, `AprilTag`), 3 gallery views |
-| **5. Conversational Voice Assistant ("Hey OX")** | `/voice` | `src/robot/conversation_engine.py:921`, `src/robot/voice_manager.py:598` | Piper TTS + Faster-Whisper offline loopback (`1.5 s`), Card 2 auto-detect |
-| **6. 5-Tier AI Lab Architect Co-Design** | `/architect` | `src/ai/lab_architect.py:390`, `src/api/routes_devices.py:30` | 5 creativity tiers, 4 specialist lenses, live 2D wiring + 3D assembly |
-| **7. Pi 5 PMIC & 22-Component 3D BOM Twin** | `/catalog` | `src/robot/pi5_diagnostics.py:192`, `frontend/src/components/robot/Pi5HardwareTwin3D.tsx:314` | `EXT5V 5.033 V`, `2.35 W`, `752/1600 mA` USB, bidirectional 3D↔BOM sync |
-| **8. Universal Hardware Envelope & Graph** | `/architect`, `/graph` | `src/devices/envelope.py:272`, `src/graph/neo4j_store.py:184` | 6 board profiles, micro:bit USB bridge, cloud-free Pi Zero clip harvester |
-
----
-
-## 1. 5-Pass 3D Camera + LD19 + Depth V2 Fusion
-
-Why just draw flat 2D lines when PuppyPi has both a 640×480 FPV camera and a 360° LD19 ToF LiDAR? `reconstruct_enhanced_wall_panel()` (`src/lidar/scene_reconstructor.py:1043`) executes a configurable 5-pass pipeline (`fast`, `balanced`, `studio_ultra`) defined in `src/lidar/composite_enhancer.py:61`:
+| **1. Robot Ops & Telemetry** (`robot_ops`) | `/control`, `/patrol`, `/explore`, `/playback`, `telemetry_recorder` | `src/robot/patrol_engine.py:61`, `src/robot/explorer_engine.py:238`, `src/telemetry/recorder.py:16`, `src/telemetry/mcap_writer.py:67` | `0.5 s` dead-man switch, 5-sector VFH, `7.10 V` RTH, Foxglove `.mcap` v0 export/import |
+| **2. 3D Spatial Twin & SLAM** (`spatial_twin`) | `/twin`, `/slam`, `/room-studio`, `/overwatch` | `src/lidar/composite_enhancer.py:61`, `src/lidar/scene_reconstructor.py:1043`, `src/api/routes_slam.py:14`, `src/api/routes_room_studio.py:35`, `src/api/routes_overwatch.py:24` | `2.16 cm` RMSE 5-pass fusion, `5.0–6.9 Hz` live LD19, `.glb` room export, multi-cam BEV |
+| **3. Hardware, EDA & Fabrication** (`hardware_cad`) | `/microbit`, `pcb_fabrication`, `/architect`, `/flash` | `src/microbit/interface_rules.py:72`, `src/microbit/cad_kernel.py:1`, `src/microbit/pcb_exporter.py:52`, `src/microbit/prototype_pack.py:705`, `src/api/routes_flasher.py:17` | Real-time ERC, Split-Lid `.STEP`/`.3MF`/`.STL`, 2-layer RS-274X Gerbers + `.kicad_pcb`, Release `.ZIP` |
+| **4. AI Vision, Voice & Knowledge** (`ai_cognition`) | `/vision`, `/voice`, `/graph` + 28-Tool Copilot | `src/vision/robot_ai_vision.py:274`, `src/robot/conversation_engine.py:1230`, `src/ai/tool_registry.py:76`, `src/microbit/multimodal_critic.py:125`, `src/data/knowledge_pipeline.py:62` | YOLO11n + YuNet/SFace, "Hey OX" offline voice, AI Visual Review, Datasheet-to-Part, Hybrid RAG |
+| **5. Core System & Governance** (`core_system`) | `/`, `/catalog`, `policy_audit`, `/config`, `/wiki`, `/welcome` | `src/security/policy_gate.py:31`, `src/db/audit_store.py:27`, `src/api/routes_policy.py:60`, `src/robot/pi5_diagnostics.py:1117` | 28 PolicyGate tools, ZSP JIT leases, SHA-256 `/api/policy/audit/verify`, 22-part 3D Pi 5 BOM |
 
 ```mermaid
 flowchart LR
-  P1["Pass 1: Burst Stack<br>stack_camera_burst()<br>3-5 frames via phaseCorrelate"] --> P2["Pass 2: Photo Polish<br>enhance_camera_image()<br>LAB CLAHE + NLM + 2x Lanczos"]
-  P2 --> P3["Pass 3: LiDAR Refine<br>refine_lidar_sweeps()<br>720 polar bins + 1D bilateral"]
-  P3 --> P4["Pass 4: Depth + Normals<br>Flip-TTA + Guided Filter<br>Residual Warp + Normal Map"]
-  P4 --> P5["Pass 5: Mesh + GLB<br>taubin_smooth_mesh()<br>export_combined_room_glb()"]
+  subgraph Mod1["1. Robot Ops & Telemetry"]
+    Drive["/control (Drive & FPV)"]
+    Patrol["/patrol & /explore"]
+    Play["/playback (MCAP v0)"]
+  end
 
-  classDef nodeStyle fill:#2d333b,stroke:#6d5dfc,color:#e6edf3,stroke-width:1.5px;
-  class P1,P2,P3,P4,P5 nodeStyle;
+  subgraph Mod2["2. 3D Spatial Twin & SLAM"]
+    Twin["/twin (2.16 cm Fusion)"]
+    Slam["/slam & /room-studio"]
+    Over["/overwatch (Multi-Cam)"]
+  end
+
+  subgraph Mod3["3. Hardware, EDA & Fab"]
+    Lab["/microbit (5-Stage CAD)"]
+    PCB["pcb_fabrication (Gerbers)"]
+    Arch["/architect & /flash"]
+  end
+
+  subgraph Mod4["4. AI & Knowledge"]
+    Vis["/vision & /voice"]
+    Copilot["28-Tool Copilot + Critic"]
+    RAG["/graph (pgvector + Neo4j)"]
+  end
+
+  subgraph Mod5["5. Core System & PolicyGate"]
+    Gate["PolicyGate + JIT Leases"]
+    Audit["SHA-256 AuditStore"]
+    Bom["/catalog (Pi 5 PMIC)"]
+  end
+
+  Mod1 --> Mod5
+  Mod2 --> Mod5
+  Mod3 --> Mod5
+  Mod4 --> Mod5
+
+  style Mod1 fill:#161b22,stroke:#30363d,color:#e6edf3
+  style Mod2 fill:#161b22,stroke:#30363d,color:#e6edf3
+  style Mod3 fill:#161b22,stroke:#30363d,color:#e6edf3
+  style Mod4 fill:#161b22,stroke:#30363d,color:#e6edf3
+  style Mod5 fill:#161b22,stroke:#30363d,color:#e6edf3
+  style Drive fill:#2d333b,stroke:#6d5dfc,color:#e6edf3
+  style Patrol fill:#2d333b,stroke:#6d5dfc,color:#e6edf3
+  style Play fill:#2d333b,stroke:#6d5dfc,color:#e6edf3
+  style Twin fill:#2d333b,stroke:#6d5dfc,color:#e6edf3
+  style Slam fill:#2d333b,stroke:#6d5dfc,color:#e6edf3
+  style Over fill:#2d333b,stroke:#6d5dfc,color:#e6edf3
+  style Lab fill:#2d333b,stroke:#6d5dfc,color:#e6edf3
+  style PCB fill:#2d333b,stroke:#6d5dfc,color:#e6edf3
+  style Arch fill:#2d333b,stroke:#6d5dfc,color:#e6edf3
+  style Vis fill:#2d333b,stroke:#6d5dfc,color:#e6edf3
+  style Copilot fill:#2d333b,stroke:#6d5dfc,color:#e6edf3
+  style RAG fill:#2d333b,stroke:#6d5dfc,color:#e6edf3
+  style Gate fill:#2d333b,stroke:#6d5dfc,color:#e6edf3
+  style Audit fill:#2d333b,stroke:#6d5dfc,color:#e6edf3
+  style Bom fill:#2d333b,stroke:#6d5dfc,color:#e6edf3
+  linkStyle default stroke:#8b949e
 ```
 
-- **Exact math, zero exotic deps:** Pass 4 implements He et al.'s `O(N)` RGB-guided filter using pure `cv2.boxFilter` (`src/lidar/composite_enhancer.py:366`), warps column depth residuals against true LD19 rays (`src/lidar/composite_enhancer.py:420`), bakes tangent-space PBR normal maps (`src/lidar/composite_enhancer.py:512`), and applies non-shrinking Taubin smoothing (`src/lidar/composite_enhancer.py:573`).
-- **Dual 3D Renderers + Full-Room `.glb`:** Both Three.js `0.187.0` (`frontend/src/components/twin3d/DigitalTwin3D.tsx:89`) and Babylon.js `9.37.2` (`frontend/src/components/twin3d/BabylonTwinCanvas.tsx:49`) render every panel in **Solid (Shaded)**, **Translucent**, or **Wireframe** modes with live normal maps. `GET /api/spaces/{space_id}/reconstruct/export-room.glb` (`src/api/routes_twin.py:1038`) exports all panels as a single multi-mesh binary glTF 2.0 scene (`src/lidar/scene_reconstructor.py:744`).
+---
 
-## 2. Autonomous Patrol, Dark-Zone Explorer & Low-Battery RTH
+## Module 1: Robot Ops & MCAP Telemetry (`robot_ops`)
 
-`AutonomousExplorerManager` (`src/robot/explorer_engine.py:238`) and `RobotPatrolManager` (`src/robot/patrol_engine.py:281`) share strict mutual exclusion (`src/api/routes_ai_vision.py:637`) and real-time safety interlocks:
+- **Live Teleop & Safety Interlocks (`/control`):** Publishes velocity and body posture commands over ROSBridge `:9090` with a `0.5 s` dead-man switch (`frontend/src/config/studioModules.ts:52`), manual preemption of autonomous loops (`src/api/routes_robots.py:1083`), and global E-STOP (`src/api/routes_robots.py:1013`).
+- **5-Sector VFH Patrol & Frontier Explorer (`/patrol`, `/explore`):** `compute_vfh_avoidance` (`src/robot/patrol_engine.py:61`) steers around obstacles using live LD19 sectors (`5.0–6.9 Hz`). `AutonomousExplorerManager` (`src/robot/explorer_engine.py:238`) runs multi-pitch 3D sweeps, pauses at `0 m/s` during `1.5–4.5 s` LiDAR jitter, halts cleanly past `4.5 s`, and auto-triggers Return-to-Home when the 2S LiPo (`8.30 V` fresh) drops to `<= 25%` (`~7.10 V` via `compute_battery_pct_2s`, `src/robot/explorer_engine.py:40`), docking onto AprilTag `36h11` `#0` (`src/robot/explorer_engine.py:170`).
+- **Pure-Python Foxglove `.mcap` Telemetry (`/playback`, `telemetry_recorder`):** `TelemetryRecorder` (`src/telemetry/recorder.py:16`) captures `10 Hz` snapshots (`lidar.scan`, `robot.pose`, `robot.battery`, `robot.cardinals`, `lidar.clusters`) plus discrete `PolicyGate`/E-STOP event pins into gzipped `.jsonl.gz` + `.meta.json`. `write_mcap_bytes` (`src/telemetry/mcap_writer.py:67`) writes standards-compliant MCAP v0 binary archives with IEEE CRC32 footers so files open directly in Foxglove Studio or re-import into `TelemetryPlaybackStudio` (`frontend/src/components/telemetry/TelemetryPlaybackStudio.tsx:63`) via `POST /api/telemetry/recordings/import` (`src/api/routes_telemetry.py:68`). Includes a deterministic 15-second demo patrol generator (`src/telemetry/recorder.py:185`).
+
+---
+
+## Module 2: 3D Spatial Twin & SLAM (`spatial_twin`)
+
+- **5-Pass 3D Room Fusion (`/twin`):** `reconstruct_enhanced_wall_panel()` (`src/lidar/scene_reconstructor.py:1043`) and `resolve_enhance_preset()` (`src/lidar/composite_enhancer.py:61`) fuse multi-frame camera bursts, LAB CLAHE + NLM photo enhancement, 720-bin LD19 LiDAR refinement (`2.16 cm` RMSE), Flip-TTA guided depth + tangent-space PBR normal maps, and Taubin mesh smoothing. Dual Three.js and Babylon.js viewports render every wall, and `GET /api/spaces/{space_id}/reconstruct/export-room.glb` (`src/api/routes_twin.py:1038`) exports a combined glTF 2.0 room mesh.
+- **Live SLAM Mapping (`/slam`):** `SlamSessionManager` (`src/api/routes_slam.py:12`) runs ROS 2 occupancy-grid SLAM, saves floor maps to PostgreSQL 18, and extrudes 2D maps into 3D `.glb` room twins (`src/api/routes_slam.py:42`).
+- **Room Twin Studio (`/room-studio`):** Turns multi-angle room photos into PBR 3D rooms with AI object boxing (`parse_room_photo_objects`), local depth-to-`.glb` cropping (`generate_local_depth_glb`), physics placement (`compute_physics_placement`), and Next-Best-View guidance (`src/api/routes_room_studio.py:22`).
+- **Multi-Camera Overwatch (`/overwatch`):** `OverwatchCameraManager` (`src/api/routes_overwatch.py:15`) fuses WebRTC/USB and Raspberry Pi 5 4K cameras onto a metric floor bird's-eye view (BEV) stage with homography/AprilTag calibration and live Geometric Dilution of Precision (GDOP) placement guidance.
+
+---
+
+## Module 3: Hardware, EDA, CSG CAD & Carrier PCB Fab (`hardware_cad`)
+
+- **5-Stage Hardware & CAD Lab (`/microbit`):** `StudioStageRail` (`frontend/src/components/microbit/StudioStageRail.tsx:29`) guides you through **1. Concept & Parts**, **2. Wire & Verify**, **3. Simulate & Code**, **4. 3D CAD & Fit**, and **5. Print & Build Pack** across BBC micro:bit v2.2, Raspberry Pi 5, and PuppyPi Pro.
+- **Real-Time Electrical Rule Check (ERC):** `evaluate_interface_connection` (`src/microbit/interface_rules.py:72`) validates pin voltage compatibility (`3.3 V` vs `5 V`), bus protocol matching (`I2C`, `PWM`, `UART`, `SPI`), and exclusive pin conflicts before code or CAD generation, returning `permit`, `warn`, or `deny` with pin alternatives.
+- **Watertight CSG CAD + Split-Lid `.STEP` / `.3MF` (`src/microbit/cad_kernel.py:1`):** Evaluates chronological `join`/`cut`/`intersect` feature trees with `manifold3d`, `trimesh`, and `build123d` ISO `.STEP` export (`src/api/routes_microbit.py:574`), including `1.6 mm` stepped tongue-and-groove Split-Lid base+lid export, M3 brass heat-set bosses, material shrinkage compensation, and `check_cad_collisions` / `auto_clear_cad_collisions` (`src/api/routes_microbit.py:724`, `src/api/routes_microbit.py:739`).
+- **2-Layer Carrier PCB, RS-274X Gerbers & KiCad Export (`pcb_fabrication`):** `generate_carrier_pcb_layout()` (`src/microbit/pcb_exporter.py:52`) places host header `J1`, module JST headers `J2..Jn`, and 4 corner M3 mounting holes aligned to the enclosure footprint, then runs an orthogonal Manhattan 2-layer router (`F.Cu` horizontal, `B.Cu` vertical, `0.6 mm` vias). `export_gerbers_zip()` (`src/microbit/pcb_exporter.py:443`) outputs JLCPCB-ready `.gtl`, `.gbl`, `.gts`, `.gbs`, `.gto`, `.gbo`, `.gko`, Excellon `.drl`, `bom_jlcpcb.csv`, and `cpl_jlcpcb.csv`; `export_kicad_pcb()` (`src/microbit/pcb_exporter.py:484`) outputs an editable KiCad 8/9 `.kicad_pcb` file—all previewed interactively in `PcbFabricationPanel` (`frontend/src/components/microbit/PcbFabricationPanel.tsx:22`).
+- **Maker Release `.ZIP`, Lab Architect & Flasher:** `build_prototype_release_zip()` (`src/microbit/prototype_pack.py:705`) bundles `BOM/bom.csv`, `Electronics/wire_cut_list.csv`, `firmware.py`, `ASSEMBLY_AND_BRINGUP.md`, `1:1 .SVG` drill template, `.3MF`/`.STL`/`.STEP` enclosure parts, and `PCB_Fabrication/` Gerbers + `.kicad_pcb`. Lab Architect (`/architect`, `src/ai/lab_architect.py:551`) co-designs multi-board systems, and Device Flasher (`/flash`, `src/api/routes_flasher.py:17`) provisions Pi OS, ROS 2, ESP32, and micro:bit media while blocking internal disks (`is_internal` filter at `src/api/routes_flasher.py:34`).
+
+---
+
+## Module 4: AI Vision, Voice, 28-Tool Copilot & Hybrid RAG (`ai_cognition`)
+
+- **Local AI Vision & Voice (`/vision`, `/voice`):** `RobotAiVisionEngine` (`src/vision/robot_ai_vision.py:274`) runs local ONNX models (`YOLO11n`, `YuNet`, `SFace`, `TrackerMIL`, `AprilTag`) with `pgvector` Spatial Memory Pro; `RobotConversationManager` (`src/robot/conversation_engine.py:1230`) pairs Faster-Whisper `"Hey OX"` wake detection with offline Piper TTS on WonderEcho Pro (`src/robot/voice_manager.py:781`).
+- **28-Tool `TwinScanToolRegistry` (`src/ai/tool_registry.py:76`):** Unifies `12` Hardware/CAD tools (`add_part`, `wire_pin`, `move_part`, `remove_part`, `build_pro_case`, `add_cad_feature`, `toggle_split_lid`, `set_material`, `check_collisions`, `auto_clear_collisions`, `create_custom_part`, `request_deploy`) with `16` Robot MCP tools (`src/agent/robot_tools.py:68`).
+- **AI Visual Review & Sandboxed Datasheet-to-Part (`src/microbit/multimodal_critic.py:125`):** `run_visual_layout_critic()` inspects live Three.js viewport snapshots alongside deterministic CAD collision, ERC, DFM overhang, and regulator checks—surfacing 1-click fixes in `ProactiveFixBanner` (`frontend/src/components/microbit/MicrobitLabStudio.tsx:2100`). `extract_component_from_datasheet()` (`src/microbit/multimodal_critic.py:248`) wraps untrusted datasheet text inside `<untrusted_datasheet>` delimiters via `wrap_untrusted_text()` (`src/security/policy_gate.py:22`) before synthesizing a custom mm-accurate part and starter driver.
+- **Hybrid `pgvector` + Neo4j 5 RAG (`/graph`):** `build_silver_knowledge_records()` (`src/data/knowledge_pipeline.py:62`) indexes boards, accessories, 3D materials, and saved enclosures using deterministic 64-D L2-normalized embeddings (`compute_feature_embedding`, `src/data/knowledge_pipeline.py:34`) alongside `Neo4jKnowledgeGraphStore` (`src/graph/neo4j_store.py:184`) and `sync_compatibility_graph()` (`src/data/knowledge_pipeline.py:387`).
+
+---
+
+## Module 5: Core System & Governance (`core_system`)
+
+- **Always-Active Control Plane (`/`, `/catalog`, `/config`, `/wiki`, `/welcome`):** Provides Mission Control, live 22-component Pi 5 PMIC/USB diagnostics (`collect_pi5_hardware_diagnostics`, `src/robot/pi5_diagnostics.py:1117`), Fernet-encrypted OpenRouter settings, and the onboarding wizard.
+- **`PolicyGate` Airlock, JIT Leases & SHA-256 `AuditStore` (`policy_audit`):** Every tool call passes through `PolicyGate.evaluate()` (`src/security/policy_gate.py:37`), which enforces:
+  1. Absolute physical `E-STOP` precedence (blocks `privileged_hw` tools when active).
+  2. Deterministic electrical ERC blocking (`deny` on voltage/bus violations).
+  3. Zero-Standing-Privilege (ZSP) ephemeral JIT leases (`StepUpApprovalModal` -> `POST /api/policy/leases`, `src/api/routes_policy.py:68`) before privileged hardware actuation or deployment.
+  4. Tamper-evident SHA-256 hash-chained `AuditStoreProtocol` logging (`_compute_event_hash`, `src/db/audit_store.py:27`) verifiable end-to-end via `GET /api/policy/audit/verify` (`src/api/routes_policy.py:129`).
 
 ```mermaid
-stateDiagram-v2
-  [*] --> Standby: Live LD19 verified
-  Standby --> FrontierSelect: Start Explorer
-  FrontierSelect --> TransitToNBV: Pick highest priority dark zone
-  TransitToNBV --> PausedLidarWait: Scan age 1.5s to 4.5s (0 m/s)
-  PausedLidarWait --> TransitToNBV: /scan recovered
-  PausedLidarWait --> BlockedNoLidar: Age > 4.5s (halt + pitch 0)
-  TransitToNBV --> MultiPitchCapture: Arrived at NBV (IMU yaw anchored)
-  MultiPitchCapture --> FrontierSelect: Coverage < target
-  TransitToNBV --> ReturnToHome: 2S LiPo <= 25% (~7.10V)
-  MultiPitchCapture --> ReturnToHome: Coverage reached or Battery <= 25%
-  ReturnToHome --> DockedHome: AprilTag #0 visual lock or origin reached
-  DockedHome --> [*]
-  classDef darkState fill:#2d333b,stroke:#6d5dfc,color:#e6edf3
-  class Standby,FrontierSelect,TransitToNBV,PausedLidarWait,BlockedNoLidar,MultiPitchCapture,ReturnToHome,DockedHome darkState
+sequenceDiagram
+  autonumber
+  participant Agent as AI Copilot / MCP Caller
+  participant Reg as TwinScanToolRegistry (28 Tools)
+  participant Gate as PolicyGate.evaluate()
+  participant Modal as StepUpApprovalModal (Operator)
+  participant Ledger as AuditStore (SHA-256 Chain)
+
+  Agent->>Reg: Invoke tool (e.g. request_deploy or build_pro_case)
+  Reg->>Gate: evaluate(tool_name, risk_tier, electrical_verdict, estop_active)
+  alt estop_active OR ERC conflict
+    Gate->>Ledger: append_event(decision="deny", prev_hash -> event_hash)
+    Gate-->>Agent: Blocked cleanly with engineering reason
+  else risk_tier == "privileged_hw" AND no active JIT lease
+    Gate->>Ledger: append_event(decision="step_up")
+    Gate-->>Modal: Prompt operator for time-boxed JIT Lease
+    Modal->>Ledger: POST /api/policy/leases (60-3600s)
+  else permitted (read / mutate_sim / valid lease)
+    Gate->>Ledger: append_event(decision="permit" or "warn")
+    Gate-->>Reg: Execute handler and return AgentTraceCard trace
+  end
 ```
-
-- **Hardened LiDAR Safety:** During `_transit_to()` (`src/robot/explorer_engine.py:547`) and `_patrol_loop()` (`src/robot/patrol_engine.py:361`), if live `/scan` drops for `1.5–4.5 s`, velocity immediately zeroes (`paused_lidar_wait`) to ride out brief Wi-Fi jitter; past `4.5 s`, autonomy halts cleanly with pitch reset to `0°`. Simulator points are **never** fed to robot safety loops.
-- **2S LiPo Battery & AprilTag `#0` Home:** `compute_battery_pct_2s()` (`src/robot/explorer_engine.py:40`) maps `6.6–8.4 V` linearly to `0–100%`, triggering RTH at `<=25%` (`~7.10 V`), and `detect_apriltag_home_in_jpeg()` (`src/robot/explorer_engine.py:170`) locks onto AprilTag `36h11` ID `#0` during home approach.
-
-## 3. AI Vision Studio, Spatial Memory Pro & Sentry Guard
-
-- **6 Live Offloaded Modes (`src/vision/robot_ai_vision.py:274`):** `raw`, `face_recognition` (YuNet + SFace + `pgvector` cosine match), `object_animal` (YOLO11n 80 COCO classes), `track_follow` (YOLO + `cv2.TrackerMIL_create()` fallback + 5-frame lost halt), `line_follow` (3-band HSV centroid PID + live eyedropper), and `apriltag` (OpenCV 5.1-safe 1D `ids` parsing at `src/vision/robot_ai_vision.py:674`).
-- **Offline Camera HUD:** If PuppyPi's camera is temporarily unreachable, `stream_annotated_mjpeg()` yields a crisp dark Eigenia status JPEG instead of hanging the browser `<img>` indefinitely.
-- **Spatial Memory Pro (`src/api/routes_ai_vision.py:1142`):** Full lifecycle management (`Active`, `Archived`, `All`), multi-select bulk actions, 3 gallery views (**Bento Grid**, **Small Picture Grid**, **Line View**), and a slide-over editor (`frontend/src/components/vision/SpatialMemoryGallery.tsx:107`).
-- **Sentry Guard (`src/robot/sentry_manager.py:75`):** Arms watch triggers (unknown face, animal, LiDAR zone intrusion) that log snapshots, trigger spoken personality challenges, and flash STM32 RGB/buzzer alerts.
-
-## 4. Conversational Voice Assistant ("Hey OX")
-
-- **Dynamic USB Audio Detection:** `parse_usb_audio_card_index()` (`src/robot/voice_manager.py:780`) automatically locates WonderEcho Pro (`0c76:161f`) whether Linux assigns it ALSA Card 2 or Card 3, conditioning WAV output (`-3 dB` + 120 ms lead-in) to prevent speaker clipping (`src/robot/voice_manager.py:450`).
-- **Custom Offline Wake Word & Spatial Queries:** `RobotConversationManager` (`src/robot/conversation_engine.py:921`) streams 16 kHz PCM from PuppyPi's mic, matches `"Hey OX"` (plus custom phonetic aliases) via Faster-Whisper, answers spatial memory queries (*"Hey OX, where is my backpack?"*), and executes bounded ROS 2 robot actions.
-
-## 5. 5-Tier AI Lab Architect & Universal Hardware Envelope
-
-- **Co-Design Engine (`src/ai/lab_architect.py:390`):** Evaluates ideas across **5 Creativity Tiers** (`1 Steady & Proven` through `5 Extreme / Groundbreaking`) and **4 Specialist Lenses** (`Systems Architect`, `Electronics EE`, `Robotics & CV`, `Red-Team Critic`), running deterministic electrical guardrails (`3.3 V micro:bit vs 5 V Pi`, `1600 mA Pi 5 USB budget`, `Blink no-RTSP`, `LD19 4-wire data cable`) and outputting synchronized 2D React Flow wiring graphs (`src/ai/lab_architect.py:252`) + proportional Three.js 3D hardware assemblies (`frontend/src/components/architect/CoDesignAssembly3D.tsx:295`).
-- **Multi-Device Bridges:** Includes pure-stdlib BBC micro:bit v2.21 USB CDC serial & 5×5 LED matrix studio (`src/devices/microbit_bridge.py:174`) and 100% cloud-free local camera/MP4 ingest + Pi Zero 2 W `g_mass_storage` clip harvester generator (`src/devices/local_camera_bridge.py:40`).
-
-## 6. Live Pi 5 PMIC Diagnostics, 3D BOM Twin & Neo4j Knowledge Graph
-
-- **22-Component 3D Pi 5 Twin:** `collect_pi5_hardware_diagnostics()` (`src/robot/pi5_diagnostics.py:1118`) reads DA9091 PMIC ADC volts/amps/watts, throttle bitmasks, USB-A `bMaxPower` draw, `dmesg` port flaps, and microSD usage into 22 canonical 3D meshes in `Pi5HardwareTwin3D.tsx:314` with bidirectional BOM cross-probing.
-- **Spatial Knowledge Graph (`src/graph/neo4j_store.py:184`):** Syncs spaces, equipment assets, spatial proximity edges (`compute_proximity_edges` at `src/graph/neo4j_store.py:20`), and semantic embeddings for cross-room search and CycloneDX/DEXPI/DXF/PLY/glTF export (`src/twin/exporters.py:22`).
 
 ## References
 
-- 5-Pass composite enhancement pipeline (`src/lidar/composite_enhancer.py:61`)
-- Depth calibration and combined `.glb` exporter (`src/lidar/scene_reconstructor.py:744`)
-- Autonomous frontier explorer and RTH (`src/robot/explorer_engine.py:238`)
-- VFH obstacle avoidance patrol loop (`src/robot/patrol_engine.py:38`)
-- AI Vision engine (`src/vision/robot_ai_vision.py:274`)
-- Conversational voice engine (`src/robot/conversation_engine.py:921`)
-- Lab Architect 5-tier co-design engine (`src/ai/lab_architect.py:390`)
-- Pi 5 PMIC and 3D BOM diagnostics (`src/robot/pi5_diagnostics.py:192`)
+- Activatable Module & Preset catalog (`src/api/routes_modules.py:15`, `frontend/src/config/studioModules.ts:45`)
+- Pure-Python Foxglove MCAP v0 writer/reader (`src/telemetry/mcap_writer.py:67`) and `TelemetryRecorder` (`src/telemetry/recorder.py:16`)
+- 5-Pass 3D reconstruction (`src/lidar/scene_reconstructor.py:1043`) and `composite_enhancer` (`src/lidar/composite_enhancer.py:61`)
+- CSG CAD kernel (`src/microbit/cad_kernel.py:1`), Carrier PCB exporter (`src/microbit/pcb_exporter.py:52`), and Release ZIP (`src/microbit/prototype_pack.py:705`)
+- 28-Tool `TwinScanToolRegistry` (`src/ai/tool_registry.py:76`) and `ROBOT_TOOL_SPECS` (`src/agent/robot_tools.py:68`)
+- Multimodal Visual Critic & Datasheet-to-Part (`src/microbit/multimodal_critic.py:125`)
+- `PolicyGate` airlock (`src/security/policy_gate.py:31`), `AuditStore` (`src/db/audit_store.py:27`), and Policy API (`src/api/routes_policy.py:60`)
+- Hybrid `pgvector` + Neo4j 5 RAG (`src/data/knowledge_pipeline.py:62`, `src/graph/neo4j_store.py:184`)

@@ -257,20 +257,23 @@ graph LR
         SSH["Stdlib PTY SSH Manager<br>src/robot/ssh_manager.py"]
         REC["3D Fusion & GLB Exporter<br>src/lidar/scene_reconstructor.py"]
         AUTO["Patrol & Frontier Explorer<br>src/robot/explorer_engine.py"]
+        MCAP["TelemetryRecorder (.mcap)<br>src/telemetry/recorder.py"]
+        PCB["PcbExporter (RS-274X / KiCad)<br>src/microbit/pcb_exporter.py"]
         AIV["YOLO11n / SFace / Piper / Whisper<br>src/vision/ & src/robot/"]
-        POL["TwinScanToolRegistry (28 Tools)<br>PolicyGate Airlock & JIT"]
+        POL["TwinScanToolRegistry (28 Tools) & PolicyGate<br>src/ai/tool_registry.py & src/security/"]
         CRIT["Multimodal Critic & RAG<br>src/microbit/ & src/data/"]
     end
 
     subgraph Data["Local Persistence"]
-        PG["PostgreSQL 18 + pgvector<br>Rooms, AuditStore (RLS + SHA-256), RAG Chunks"]
+        PG["PostgreSQL 18 + pgvector<br>Rooms, AuditStore (RLS + SHA-256), .mcap & Modules"]
         N4J["Neo4j 5 Community<br>G_CPDT & Compatibility Graph"]
     end
 
     subgraph UI["Next.js 16 Studio (frontend/, Port 3000)"]
-        T3D["Three.js 0.187 + Babylon.js 9<br>Dual 3D Digital Twins"]
-        RF["React Flow 13<br>Bus, Audio, Wiring & Site Graphs"]
-        WK["Wiki Portal, Copilot UI & /welcome"]
+        MOD["StudioModules (5 Modules / 5 Presets)<br>/api/studio/modules"]
+        T3D["Three.js 0.187 + Babylon.js 9<br>Dual 3D Digital Twins & CAD"]
+        RF["React Flow 13<br>EDA, Audio, Bus & 19-Route Site Tree"]
+        WK["Wiki Portal, .mcap Playback & /welcome"]
     end
 
     PP -- "WS :9090 + MJPEG :8080" --> RB
@@ -280,8 +283,11 @@ graph LR
     LC --> AIV
     RB --> REC
     RB --> AUTO
+    RB --> MCAP
     REC --> PG
     AUTO --> PG
+    MCAP -- "Foxglove .mcap" --> PG
+    PCB -- "Gerber ZIP + .kicad_pcb" --> PG
     AIV --> PG
     POL --> PG
     CRIT --> PG
@@ -289,9 +295,10 @@ graph LR
     Backend --> N4J
     POL -- "JIT + Traces :8000" --> UI
     Backend -- "REST + WebSocket :8000" --> UI
-    UI --> T3D
-    UI --> RF
-    UI --> WK
+    UI --> MOD
+    MOD --> T3D
+    MOD --> RF
+    MOD --> WK
 ```
 
 ### Technical Stack
@@ -329,6 +336,18 @@ Once the four containers (`pg18`, `neo4j`, `backend`, `frontend`) report healthy
 | **Neo4j Browser** | http://localhost:7474 | Default dev creds in `.env.example` |
 
 > **Optional OpenRouter Key:** Vision nameplate identification and cloud-backed Lab Architect brainstorming use OpenRouter. Add `OPENROUTER_API_KEY` in `.env` or paste and test your key inside `/config` (encrypted with Fernet in PostgreSQL 18). All local LiDAR, 3D fusion, YOLO11n, Piper TTS, and Whisper STT features work offline without a key.
+
+### First-Time User Step-Through
+
+New to TwinScan Studio? Start at [`/wiki?tab=wizard`](http://localhost:3000/wiki?tab=wizard) (or read [00 — Introduction](docs/wiki/00-introduction.md)) to pick your role, probe your live Docker/LiDAR/robot stack, and activate the **Workspace Profile** that fits your session in one click (or switch profiles anytime from the top-bar **Modules** drawer):
+
+| Workspace Profile | Best For | What Activates |
+| :--- | :--- | :--- |
+| **`Guided Starter`** | First-time makers & simulator runs | Hardware & CAD Lab (`/microbit`), Carrier PCB Fab, Drive (`/control`), `.mcap` Playback (`/playback`), and Core System |
+| **`Hardware Maker`** | Pi 5 / micro:bit / CAD / PCB work (`0` robot polling) | Hardware & CAD Lab, Schematic ERC, CSG CAD, Carrier PCB Gerbers, Lab Architect (`/architect`), and Device Flasher (`/flash`) |
+| **`Robot Operator`** | Live PuppyPi Pro field missions | Drive & FPV, Waypoint Patrol (`/patrol`), Autonomous Explore (`/explore`), `.mcap` Playback, Rooms 3D (`/twin`), and SLAM (`/slam`) |
+| **`Spatial Scanner`** | Room scanning & multi-camera tracking | Rooms 3D (`/twin`), SLAM (`/slam`), Room Twin Studio (`/room-studio`), Overwatch (`/overwatch`), and `.mcap` Playback |
+| **`Full Studio`** | Full-stack engineers & fleet admins | All 5 Studio Modules, all 19 routes, AI Vision (`/vision`), Voice & OX (`/voice`), and Neo4j Knowledge Graph (`/graph`) |
 
 ### Optional: Direct LD19 USB Bridge on macOS
 

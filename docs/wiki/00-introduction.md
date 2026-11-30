@@ -1,103 +1,162 @@
 ---
-title: "Introduction & Hardware Ecosystem"
-description: "Why Eigenia TwinScan exists, its 100% local cloud-free maker philosophy, and the 6-profile universal hardware ecosystem led by Hiwonder PuppyPi Pro."
+title: "Introduction & First-Time User Step-Through"
+description: "Complete v2.5.0 first-time user introduction to TwinScan Studio: zero-cloud local stack, 5 activatable modules + 5 presets, and two First 15 Minutes launch paths."
+category: "Getting Started"
+audience: "First-Time Users, Makers, Robotics Operators, STEM Labs"
 ---
 
-# Introduction & Hardware Ecosystem
+# Introduction & First-Time User Step-Through
 
-## Overview: Why Eigenia TwinScan Exists
+## Overview: What TwinScan Studio Does (and Why It Exists)
 
-Home robotics kits and industrial digital twin platforms usually live in separate worlds. Affordable robots ship with brittle single-purpose mobile apps and vendor cloud lock-in, while enterprise spatial twins cost tens of thousands of dollars and require proprietary LiDAR rigs. **Eigenia TwinScan** bridges that gap: it turns a standard workstation running Docker (`docker-compose.yml:1`) and an off-the-shelf robot like the **Hiwonder PuppyPi Pro** into a full-stack spatial digital twin, autonomous explorer, local AI vision studio, conversational voice companion, and hardware co-design workbench (`src/app/factory.py:119`).
+Most robotics and hardware workflows force you to juggle five disconnected tools: RViz for LiDAR, SSH terminals for ROS 2, a cloud SaaS for telemetry playback, KiCad for wiring, and Fusion 360 for enclosures—while paying per-seat fees or sending hardware IP to external clouds.
 
-Everything runs **100% locally on your LAN** by default:
-- **Zero mandatory cloud subscriptions:** ONNX vision (YuNet, SFace, YOLO11n), Depth Anything V2, Whisper STT, Piper TTS, PostgreSQL 18 + `pgvector`, and Neo4j 5 all execute inside local containers (`src/vision/robot_ai_vision.py:68`, `src/robot/conversation_engine.py:274`, `src/lidar/scene_reconstructor.py:99`).
-- **Cloud-free camera harvesting:** Even consumer cameras without native RTSP (such as Blink Outdoor 4 + Sync Module 2) can be bridged locally via a Raspberry Pi Zero 2 W USB `g_mass_storage` gadget (`src/devices/local_camera_bridge.py:40`).
-- **Optional LLM enrichment:** OpenRouter VLM/LLM models (`src/vision/openrouter_client.py:128`) are strictly opt-in for deep scene identification, conversational chat, and Lab Architect ideation, with deterministic offline fallbacks everywhere (`src/ai/lab_architect.py:390`).
+**TwinScan Studio v2.5.0** unifies both worlds in one self-hosted Docker Compose stack (`docker-compose.yml:1`, `src/app/factory.py:179`) running locally on your Mac, Linux, or Windows WSL2 workstation with **zero mandatory cloud accounts** and **zero RTX GPU requirement**:
 
-## Architecture: The 6-Profile Universal Hardware Envelope
+- **Live Robotics & Telemetry:** Drive a physical **Hiwonder PuppyPi Pro** (or built-in simulator), record synchronized LiDAR/pose/event frames, and export Foxglove-compatible `.mcap` files (`src/api/routes_telemetry.py:102`, `src/telemetry/mcap_writer.py:67`).
+- **Metric 3D Spatial Twins:** Reconstruct real rooms at `2.16 cm` RMSE (`5.0–6.9 Hz` live LD19 LiDAR + Depth Anything V2), run ROS 2 SLAM, or triangulate multi-camera Overwatch targets (`src/lidar/scene_reconstructor.py:1043`, `src/api/routes_overwatch.py:24`).
+- **Zero-Hardware Electronics, CAD & 2-Layer PCB Fab:** Wire Raspberry Pi 5, micro:bit v2.2, or PuppyPi circuits with real-time `PERMIT`/`WARN`/`DENY` electrical rules (`src/microbit/interface_rules.py:72`), build watertight `manifold3d`/`build123d` Split-Lid `.STEP`/`.3MF` enclosures (`src/microbit/cad_kernel.py:1`), and export JLCPCB-ready 2-layer RS-274X Gerbers + `.kicad_pcb` (`src/microbit/pcb_exporter.py:443`).
+- **Policy-Gated AI Copilot:** Use 28 unified tools (`12` Hardware/CAD + `16` Robot MCP) guarded by `PolicyGate` risk tiers, `<untrusted_*>` prompt-injection delimiters, Just-In-Time (JIT) approval leases, and a SHA-256 hash-chained audit ledger (`src/ai/tool_registry.py:76`, `src/security/policy_gate.py:31`).
 
-TwinScan models your entire workbench through 6 loadable hardware profiles defined in `src/devices/envelope.py:272`. Each profile declares its voltage rail, strict GPIO voltage limit, USB/current power budget, physical dimensions in millimeters, transports, and hard engineering limits so both runtime diagnostics and the AI Lab Architect enforce physical safety.
+---
+
+## How the 5 Activatable Modules + 5 Presets Work
+
+Feature bloat slows down first-time users and wastes network calls. TwinScan v2.5.0 solves this with **5 Activatable Modules**, **22 Submodules**, and **5 One-Click Presets** defined in `src/api/routes_modules.py:15` and `frontend/src/config/studioModules.ts:45`:
+
+- **Clean Navigation Menus:** Only active modules and submodules appear in the left sidebar (`frontend/src/components/layout/EigeniaShell.tsx:62`), while `core_system` (`Mission Control`, `Settings`, `Wiki`) stays pinned (`locked: true`) so you can never lock yourself out (`src/api/routes_modules.py:74`).
+- **Lazy Loading & Polling Gate:** When you are designing hardware without a robot attached (`Hardware Maker` preset), `needsRobotPolling` evaluates to `false` (`frontend/src/context/StudioModuleContext.tsx:233`), which pauses background robot and LiDAR polling loops inside `StudioContext` (`frontend/src/context/StudioContext.tsx:379`)—eliminating idle connection warnings and browser overhead.
+- **Persistent Preferences:** Switching a preset via `ModuleActivatorDrawer` (`frontend/src/components/layout/ModuleActivatorDrawer.tsx:12`) updates `localStorage` immediately and persists to PostgreSQL via `POST /api/studio/modules/preset` (`src/api/routes_modules.py:272`).
+
+| Preset ID | Label | Active Modules | Best When You Want To... |
+| --- | --- | --- | --- |
+| `guided_starter` | **Guided Starter (Default)** | `hardware_cad`, `robot_ops` (Drive/Playback), `core_system` | Start cleanly with CAD, Carrier PCB Fab, and `.mcap` Telemetry Playback without 19 menus at once |
+| `hardware_maker` | **Hardware Maker** | `hardware_cad`, `core_system` | Design schematics, `.STEP`/`.3MF` enclosures, and 2-layer PCBs with **zero robot polling overhead** |
+| `robot_operator` | **Robot Operator** | `robot_ops`, `spatial_twin` (`/twin`, `/slam`), `core_system` | Drive PuppyPi, run VFH patrol/explore, scan 3D rooms, and record/replay `.mcap` missions |
+| `spatial_scanner` | **Spatial Scanner** | `spatial_twin`, `robot_ops` (Playback), `core_system` | Capture 3D `.glb` room twins, run SLAM, use Room Twin Studio, and calibrate Overwatch cameras |
+| `full_studio` | **Full Studio** | All `5` Modules (`22` Submodules, `19` Routes) | Unlock every Robot, Spatial, Hardware/CAD, PCB, Vision, Voice, and Knowledge Graph tool |
 
 ```mermaid
 flowchart TB
-  subgraph LocalStack["Workstation Docker Stack (100% Local LAN)"]
-    Backend["FastAPI Backend (:8000)<br>ONNX CV + Depth + ROSBridge"]
-    Frontend["Next.js 16 Cockpit (:3000)<br>Three.js + Babylon.js + React Flow"]
-    Stores["PostgreSQL 18 pgvector + Neo4j 5"]
+  subgraph Presets["5 One-Click Studio Presets"]
+    GS["Guided Starter (Default)"]
+    HM["Hardware Maker"]
+    RO["Robot Operator"]
+    SS["Spatial Scanner"]
+    FS["Full Studio (All 5)"]
   end
 
-  subgraph Profiles["6 Universal Hardware Profiles"]
-    P1["1. puppypi_pi5_ros2<br>Hiwonder PuppyPi Pro (Flagship)"]
-    P2["2. raspberry_pi_5_node<br>Standalone Pi 5 Compute Node"]
-    P3["3. raspberry_pi_zero_2w<br>Pi Zero 2 W USB-OTG Bridge"]
-    P4["4. microbit_v2_21<br>BBC micro:bit v2.21 (3.3V MCU)"]
-    P5["5. local_camera_array<br>RTSP / HTTP / Sync-USB Cams"]
-    P6["6. generic_sensor_module<br>LD19, WonderEcho, Shifters"]
+  subgraph Gate["StudioModuleProvider + Polling Gate"]
+    CTX["applyPreset() -> POST /api/studio/modules/preset"]
+    POLL{"needsRobotPolling?<br>(robot_ops OR spatial_twin)"}
   end
 
-  Frontend <--> Backend
-  Backend <--> Stores
-  Backend <--> P1
-  Backend <--> P2
-  Backend <--> P3
-  Backend <--> P4
-  Backend <--> P5
-  P1 --- P6
+  subgraph Runtime["Browser & Backend Effect"]
+    PAUSE["Zero Robot Polling<br>(Pure CAD / PCB / Flasher)"]
+    LIVE["Live ROSBridge + LiDAR<br>+ Telemetry Recorder Active"]
+  end
 
-  style LocalStack fill:#161b22,stroke:#30363d,color:#e6edf3
-  style Profiles fill:#161b22,stroke:#30363d,color:#e6edf3
-  classDef nodeStyle fill:#2d333b,stroke:#6d5dfc,color:#e6edf3,stroke-width:1.5px;
-  class Backend,Frontend,Stores,P1,P2,P3,P4,P5,P6 nodeStyle;
+  GS --> CTX
+  HM --> CTX
+  RO --> CTX
+  SS --> CTX
+  FS --> CTX
+  CTX --> POLL
+  POLL -- "false (Hardware Maker)" --> PAUSE
+  POLL -- "true (Ops / Spatial / Starter)" --> LIVE
+
+  style Presets fill:#161b22,stroke:#30363d,color:#e6edf3
+  style Gate fill:#161b22,stroke:#30363d,color:#e6edf3
+  style Runtime fill:#161b22,stroke:#30363d,color:#e6edf3
+  style GS fill:#2d333b,stroke:#6d5dfc,color:#e6edf3
+  style HM fill:#2d333b,stroke:#6d5dfc,color:#e6edf3
+  style RO fill:#2d333b,stroke:#6d5dfc,color:#e6edf3
+  style SS fill:#2d333b,stroke:#6d5dfc,color:#e6edf3
+  style FS fill:#2d333b,stroke:#6d5dfc,color:#e6edf3
+  style CTX fill:#2d333b,stroke:#6d5dfc,color:#e6edf3
+  style POLL fill:#2d333b,stroke:#6d5dfc,color:#e6edf3
+  style PAUSE fill:#2d333b,stroke:#6d5dfc,color:#e6edf3
+  style LIVE fill:#2d333b,stroke:#6d5dfc,color:#e6edf3
+  linkStyle default stroke:#8b949e
 ```
 
-## Hardware Profile Comparison Table
+---
 
-All values below are traced directly from `DEVICE_PROFILES` in `src/devices/envelope.py:55`:
+## First 15 Minutes: Choose Your Launch Path
 
-| `profile_id` | Display Name | Rail / Max GPIO | Budget | Dimensions (mm) | Primary Transports |
-| --- | --- | --- | --- | --- | --- |
-| `puppypi_pi5_ros2` | Hiwonder PuppyPi Pro (Pi 5 + ROS 2) | 7.4 V / 3.3 V | 5000 mA | `226 × 149 × 190` | Wi-Fi 5, ROSBridge WS, MJPEG, PTY SSH, UART RRC |
-| `raspberry_pi_5_node` | Raspberry Pi 5 Model B (8 GB) | 5.0 V / 3.3 V | 5000 mA | `85 × 56 × 17` | Wi-Fi 5, Gigabit Ethernet, SSH, UART/I2C/SPI |
-| `raspberry_pi_zero_2w` | Raspberry Pi Zero 2 W | 5.0 V / 3.3 V | 1200 mA | `65 × 30 × 5` | Wi-Fi 2.4 GHz, USB `g_mass_storage`, BLE |
-| `microbit_v2_21` | BBC micro:bit v2.21 (nRF52833) | 3.3 V / **3.3 V** | 200 mA | `52 × 42 × 12` | USB CDC Serial (115200), DAPLink, 2.4 GHz Radio |
-| `local_camera_array` | Local LAN / RTSP / Sync-USB Cams | 5.0 V / 3.3 V | 500 mA | `70 × 70 × 42` | RTSP, HTTP Snapshot, UVC, Pi Zero Clip Push |
-| `generic_sensor_module` | Modular Sensor / Actuator Breakout | 5.0 V / 3.3 V | 350 mA | `45 × 38 × 25` | UART TTL, I2C, SPI, USB-Serial, PWM |
+Launch the stack from the repo root with 3 commands (`docker-compose.yml:1`):
 
-## Flagship Worked Example: Hiwonder PuppyPi Pro
+```bash
+git clone <your-repo-url> && cd robot_lidar
+cp .env.example .env
+docker compose up -d --build
+```
 
-Throughout this wiki, we use a real **Hiwonder PuppyPi Pro** connected to home Wi-Fi `Wildcat` (`192.168.1.119`) as our live reference build (`src/robot/pi5_diagnostics.py:192`):
+Open `http://localhost:3000` (Mission Control `/`). By default, TwinScan starts in **`Guided Starter`** (`frontend/src/context/StudioModuleContext.tsx:42`) and boots into **Simulator mode** if no physical robot is reachable on LAN (`src/app/factory.py:131`).
 
-1. **Compute & Power:** Raspberry Pi 5 Model B Rev 1.1 (`BCM2712`, 4× Cortex-A76 @ 2.4 GHz, 8 GB LPDDR4X, 57 GB microSD) powered via Hiwonder's 2S LiPo + 5 V buck regulator (`EXT5V = 5.033 V`, `2.35 W` idle PMIC draw, `usb_max_current_enable = 1` unlocking a `1600 mA` shared USB-A rail).
-2. **USB Peripheral Topology (verified live):**
-   - Port `1-1` (USB 2.0 Top): icSpring 640×480 UVC camera (`32e6:9005`, `100 mA`, `/dev/video0`).
-   - Port `1-2` (USB 2.0 Bottom): WonderEcho Pro (`1a86:8091` Hub + `1a86:7523` CH340 + `0c76:161f` Audio, `302 mA`, `/dev/wonderecho`, ALSA Card 2, `0` flaps).
-   - Port `3-1` (USB 3.0 Top): LDROBOT LD19 360° ToF LiDAR (`CP2102`/`CH340`, `/dev/ldlidar`, 230400 baud, ~10 Hz).
-   - Port `3-2` (USB 3.0 Bottom): ShanWan 2.4 GHz wireless gamepad (`2563:0575`, `350 mA`, `/dev/input/js0`).
-3. **Persistent Udev Isolation:** Because both WonderEcho Pro and certain LD19 converters use `1a86:7523` CH340 chips, TwinScan installs `/etc/udev/rules.d/99-puppypi-serial.rules` (`src/robot/ssh_manager.py:2327`) tagging parent hub `1a86:8091` to `/dev/wonderecho` and direct-port serial adapters to `/dev/ldlidar`.
+### Path A: Zero-Hardware Maker (Minutes 0–15)
 
-## End-to-End Maker Journey
+*Goal: Go from a blank board to an ERC-verified circuit, Split-Lid `.STEP`/`.3MF` enclosure, 2-layer Gerber pack, and complete Maker Release `.ZIP`—with no physical hardware plugged in.*
+
+1. **Switch to `Hardware Maker` (Minute 1):** Click **Studio Modules** in the header (`ModuleActivatorDrawer`) and choose **`Hardware Maker`** (`frontend/src/config/studioModules.ts:332`). Notice robot polling stops immediately.
+2. **Open Hardware & CAD Lab at `/microbit` (Minute 2):** Pick a target board (`BBC micro:bit v2.2`, `Raspberry Pi 5`, or `PuppyPi Pro`) and add sensors from the catalog, or paste a sensor datasheet into **Datasheet-to-Part** (`POST /api/microbit/catalog/from-datasheet`, `src/api/routes_microbit.py:833`).
+3. **Wire & Verify with Schematic ERC (Minutes 3–5):** Advance to Stage 2 (`2. Wire & Verify`, `frontend/src/components/microbit/StudioStageRail.tsx:39`). TwinScan's Electrical Rule Check (`evaluate_interface_connection` in `src/microbit/interface_rules.py:72`) prevents shorted rails (`3.3 V` vs `5 V`), pin collisions, and bus mismatches before you build anything.
+4. **Generate Split-Lid `.STEP` / `.3MF` Enclosure (Minutes 6–10):** Advance to Stage 4 (`4. 3D CAD & Fit`), click **Build Pro Hardware Case** (`POST /api/microbit/projects/{project_id}/cad/pro-case`, `src/api/routes_microbit.py:409`), enable **Split-Lid** (`1.6 mm` stepped tongue-and-groove base + lid), run **AI Visual Review** (`POST /api/microbit/projects/{project_id}/copilot/visual-review`, `src/api/routes_microbit.py:807`), and export `.STEP` or `.3MF` (`src/api/routes_microbit.py:574`).
+5. **Auto-Route 2-Layer PCB & Export Maker Release `.ZIP` (Minutes 11–15):** Scroll to `PcbFabricationPanel` (`frontend/src/components/microbit/PcbFabricationPanel.tsx:22`) to inspect the Manhattan-routed `F.Cu`/`B.Cu` layout and JLCPCB DRC checks, download **Gerbers .ZIP** (`src/microbit/pcb_exporter.py:443`) or `.kicad_pcb`, and click **Export Maker Release .ZIP** (`src/microbit/prototype_pack.py:705`) to bundle BOM, `wire_cut_list.csv`, `1:1 .SVG` drill template, firmware, `.STEP`/`.3MF`, and PCB Gerbers in one archive.
+
+### Path B: Robot Operator & Spatial Explorer (Minutes 0–15)
+
+*Goal: Replay a real-style `.mcap` mission, inspect a 3D room twin, run autonomous patrol in simulator or on PuppyPi Pro, and verify E-STOP + PolicyGate JIT approvals.*
+
+1. **Replay a Demo Mission & Export `.mcap` at `/playback` (Minutes 1–4):** Open `/playback` (`frontend/src/components/telemetry/TelemetryPlaybackStudio.tsx:63`), click **`Load 15s Demo Mission`** (`POST /api/telemetry/recordings/sample`, `src/api/routes_telemetry.py:60`), scrub the `10 Hz` timeline (`150` frames with LiDAR points, battery sparkline `8.22 V -> 7.04 V`, and `PolicyGate`/RTH markers), and click **`Export .mcap (Foxglove)`** (`src/api/routes_telemetry.py:102`).
+2. **Switch to `Robot Operator` & Inspect `/twin` (Minutes 5–8):** Open **Studio Modules** and select **`Robot Operator`** (`frontend/src/config/studioModules.ts:349`). Visit `/twin` to inspect the 2D radar, verify the `90°` forward orientation lock (`src/api/state.py:361`), and capture a test 3D wall panel or `.glb` export (`src/api/routes_twin.py:709`, `src/api/routes_twin.py:1038`).
+3. **Run Waypoint Patrol & Verify E-STOP Safety (Minutes 9–12):** Open `/patrol`, place waypoints with `>= 0.45 m` clearance, start Patrol (`src/robot/patrol_engine.py:61`), and test the red header **E-STOP** button (`POST /api/robots/{robot_id}/estop`, `src/api/routes_robots.py:1013`) to confirm immediate velocity zeroing and autonomous loop preemption.
+4. **Verify `PolicyGate` JIT Approvals (Minutes 13–15):** Invoke a privileged action (such as AI copilot hardware deployment or robot motion) to inspect the `StepUpApprovalModal` JIT lease prompt (`src/security/policy_gate.py:68`) and confirm the SHA-256 chain is intact via `GET /api/policy/audit/verify` (`src/api/routes_policy.py:129`).
 
 ```mermaid
 sequenceDiagram
   autonumber
-  participant Maker as Maker on Mac/PC
-  participant Wiz as Onboarding Wizard (/wiki)
-  participant Pi as PuppyPi Pro (Pi 5)
-  participant Twin as 3D Digital Twin (/twin)
-  participant Arch as Lab Architect (/architect)
+  participant User as First-Time User
+  participant MakerLab as /microbit (Path A)
+  participant Playback as /playback & /patrol (Path B)
+  participant Gate as PolicyGate + AuditStore
 
-  Maker->>Wiz: Run 10-step Interactive Wizard with PuppyPi Pro
-  Wiz->>Pi: Discover LAN IP, check USB/PMIC, switch to ROS 2 Humble
-  Pi-->>Twin: Stream 10 Hz /scan + /image_raw + IMU/Battery
-  Twin->>Maker: Capture 5-Pass Studio Ultra 3D Wall & Export Full Room .glb
-  Maker->>Arch: Co-design Pi Zero 2 W + micro:bit v2.21 expansion at Tier 3
+  alt Zero-Hardware Maker Path
+    User->>MakerLab: Select Hardware Maker preset
+    MakerLab->>MakerLab: Wire parts -> ERC check -> Pro Case Split-Lid
+    MakerLab->>MakerLab: Auto-route 2-Layer PCB + DRC check
+    MakerLab-->>User: Download .STEP/.3MF + Gerbers + Release .ZIP
+  else Operator & Explorer Path
+    User->>Playback: Load 15s Demo Mission at /playback
+    Playback-->>User: Scrub LiDAR + Export Foxglove .mcap
+    User->>Playback: Run /patrol + test red header E-STOP
+    User->>Gate: Approve JIT lease & verify SHA-256 audit chain
+  end
 ```
+
+---
+
+## Hardware Ecosystem: The 6 Universal Profiles
+
+When you connect real hardware, TwinScan models your bench through **6 canonical hardware profiles** in `DEVICE_PROFILES` (`src/devices/envelope.py:52`), anchored on our live **Hiwonder PuppyPi Pro** reference rig (`2.16 cm` 3D room fusion RMSE, `5.0–6.9 Hz` live LD19 stream, `8.30 V` full 2S LiPo / `7.10 V` RTH):
+
+| `profile_id` | Display Name | Rail / Max GPIO | Power Budget | Dimensions (mm) | Source Line |
+| --- | --- | --- | --- | --- | --- |
+| `puppypi_pi5_ros2` | Hiwonder PuppyPi Pro (Pi 5 + ROS 2 Humble) | `7.4 V` / `3.3 V` | `5000 mA` | `226 × 149 × 190` | `src/devices/envelope.py:53` |
+| `raspberry_pi_5_node` | Raspberry Pi 5 Model B (8 GB) | `5.0 V` / `3.3 V` | `5000 mA` | `85 × 56 × 17` | `src/devices/envelope.py:96` |
+| `raspberry_pi_zero_2w` | Raspberry Pi Zero 2 W | `5.0 V` / `3.3 V` | `1200 mA` | `65 × 30 × 5` | `src/devices/envelope.py:138` |
+| `microbit_v2_21` | BBC micro:bit v2.21 (nRF52833) | `3.3 V` / `3.3 V` | `200 mA` | `52 × 42 × 12` | `src/devices/envelope.py:178` |
+| `local_camera_array` | Local LAN / RTSP / Sync-USB Cams | `5.0 V` / `3.3 V` | `500 mA` | `70 × 70 × 42` | `src/devices/envelope.py:210` |
+| `generic_sensor_module` | Modular Sensor / Actuator Breakout | `5.0 V` / `3.3 V` | `350 mA` | `45 × 38 × 25` | `src/devices/envelope.py:246` |
 
 ## References
 
-- Application bootstrap and FastAPI lifespan (`src/app/factory.py:119`)
-- 6 Universal Hardware Profiles and starter inventory (`src/devices/envelope.py:272`)
-- Cloud-free Pi Zero 2 W USB gadget clip harvester (`src/devices/local_camera_bridge.py:40`)
-- Pure-stdlib BBC micro:bit v2.21 USB bridge (`src/devices/microbit_bridge.py:113`)
-- Persistent udev rules for WonderEcho vs LD19 separation (`src/robot/ssh_manager.py:2327`)
-- Docker Compose 4-container local stack (`docker-compose.yml:1`)
+- FastAPI application bootstrap and simulator auto-attach (`src/app/factory.py:131`)
+- Activatable Studio Modules & 5 Presets API (`src/api/routes_modules.py:15`)
+- Frontend `StudioModuleContext` and `needsRobotPolling` gate (`frontend/src/context/StudioModuleContext.tsx:233`)
+- `TelemetryPlaybackStudio` and `/api/telemetry` REST endpoints (`src/api/routes_telemetry.py:11`)
+- Electrical interface compatibility rules (`src/microbit/interface_rules.py:72`)
+- Maker Release `.ZIP` packager (`src/microbit/prototype_pack.py:705`)
+- 2-Layer Carrier PCB & RS-274X Gerber exporter (`src/microbit/pcb_exporter.py:443`)
+- `PolicyGate` airlock and `wrap_untrusted_text` (`src/security/policy_gate.py:22`)
+- 6 Universal Hardware Profiles (`src/devices/envelope.py:52`)

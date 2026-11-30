@@ -1,28 +1,37 @@
 {
-  "project": "Eigenia TwinScan — Robotics, LiDAR & Spatial Digital Twin Platform",
+  "project": "Eigenia TwinScan Studio — Cyber-Physical Robotics, Spatial Digital Twin & Hardware/CAD Platform",
   "flagship_hardware": "Hiwonder PuppyPi Pro (Raspberry Pi 5 8 GB + LD19 360° ToF LiDAR + icSpring UVC Camera + WonderEcho Pro + 2S LiPo + ROS 2 Humble)",
   "primary_language": "Python",
   "comparison_language": "TypeScript",
-  "version": "1.0.0",
+  "version": "2.5.0",
+  "routes_count": 19,
+  "pages_count": 10,
+  "modules_count": 5,
+  "submodules_count": 22,
+  "presets_count": 5,
+  "openapi_paths_count": 247,
   "items": [
     {
       "title": "Onboarding",
       "name": "onboarding",
+      "category": "Onboarding",
       "collapsed": false,
-      "prompt": "Provide dense principal-level architectural insights and a progressive zero-to-hero learning path grounded in src/app/factory.py:119, src/api/state.py:76, and frontend/src/context/StudioContext.tsx:130.",
+      "prompt": "Provide dense principal-level architectural insights and a progressive zero-to-hero learning path grounded in src/app/factory.py:179, src/api/state.py:76, and frontend/src/context/StudioContext.tsx:130.",
       "children": [
         {
           "title": "Principal-Level Architecture Guide",
           "name": "01-onboarding-principal",
+          "category": "Onboarding",
           "file": "01-onboarding-principal.md",
-          "prompt": "Explain the core cyber-physical offloading insight with TypeScript pseudocode, system Mermaid and ER diagrams, tradeoffs, and reading order citing src/app/factory.py:119, src/api/state.py:76, src/robot/rosbridge_proxy.py:254, src/lidar/scene_reconstructor.py:1043, src/db/robot_ai_store.py:1196, and src/robot/explorer_engine.py:238.",
+          "prompt": "Explain the core cyber-physical offloading insight with TypeScript pseudocode, system Mermaid and ER diagrams, tradeoffs, and reading order citing src/app/factory.py:179, src/security/policy_gate.py:31, src/db/audit_store.py:278, src/lidar/scene_reconstructor.py:1043, and src/robot/explorer_engine.py:238.",
           "children": []
         },
         {
-          "title": "Zero-to-Hero Learning Path & 45+ Term Glossary",
+          "title": "Zero-to-Hero Learning Path & 48-Term Glossary",
           "name": "02-onboarding-zero-to-hero",
+          "category": "Onboarding",
           "file": "02-onboarding-zero-to-hero.md",
-          "prompt": "Walk newcomers from Python/TypeScript/ROS 2/Three.js/React Flow foundations through TwinScan architecture, local Docker setup, pytest/Playwright verification, and a 45+ term glossary citing docker-compose.yml:1, src/app/config.py:11, src/lidar/ld19_parser.py:48, src/vision/robot_ai_vision.py:274, and frontend/src/components/layout/EigeniaShell.tsx:67.",
+          "prompt": "Walk newcomers from Python/TypeScript/ROS 2/Three.js/React Flow foundations through TwinScan v2.5.0 architecture, local Docker setup, pytest verification, and a 48-term glossary citing docker-compose.yml:1, src/app/config.py:11, src/lidar/ld19_parser.py:48, src/vision/robot_ai_vision.py:274, and frontend/src/components/layout/EigeniaShell.tsx:100.",
           "children": []
         }
       ]
@@ -30,47 +39,54 @@
     {
       "title": "Getting Started",
       "name": "getting-started",
+      "category": "Introduction",
       "collapsed": false,
-      "prompt": "Introduce Eigenia TwinScan's maker-first local-first philosophy, hardware ecosystem, and day-one Hiwonder PuppyPi Pro directions citing src/devices/envelope.py:272, src/api/routes_robots.py:433, and frontend/src/components/MissionControlLanding.tsx:37.",
+      "prompt": "Introduce TwinScan Studio v2.5.0's local-first maker philosophy, 5 activatable modules, 5 presets, and day-one PuppyPi Pro directions citing src/api/routes_modules.py:15, frontend/src/config/studioModules.ts:45, and src/devices/envelope.py:272.",
       "children": [
         {
-          "title": "Wiki Index & Persona Reading Paths",
+          "title": "TwinScan Studio v2.5.0 Master Wiki",
           "name": "README",
+          "category": "Overview",
           "file": "README.md",
-          "prompt": "Index all 10 documentation guides with persona reading paths (Maker, Principal IC, Fleet Admin, Developer, Support) citing src/app/factory.py:119, src/devices/envelope.py:272, src/lidar/scene_reconstructor.py:1043, src/robot/pi5_diagnostics.py:192, and frontend/src/components/layout/EigeniaShell.tsx:67.",
+          "prompt": "Index all 10 v2.5.0 documentation guides with persona reading paths (First-Time User, Maker, Operator, Admin, Developer) citing src/app/factory.py:179, src/api/routes_modules.py:15, src/api/routes_telemetry.py:11, src/microbit/pcb_exporter.py:52, and frontend/src/components/layout/EigeniaShell.tsx:100.",
           "children": []
         },
         {
           "title": "Introduction & Hardware Ecosystem",
           "name": "00-introduction",
+          "category": "Introduction",
           "file": "00-introduction.md",
-          "prompt": "Explain Eigenia TwinScan's 100% local cloud-free maker vision and 6 hardware profiles anchored on Hiwonder PuppyPi Pro, citing src/devices/envelope.py:272, src/devices/microbit_bridge.py:113, src/devices/local_camera_bridge.py:40, src/lidar/ld19_parser.py:228, and docker-compose.yml:1.",
+          "prompt": "Explain TwinScan Studio v2.5.0's 100% local cloud-free maker vision, 5 activatable modules + 5 presets, and 6 hardware profiles led by Hiwonder PuppyPi Pro citing docker-compose.yml:1, src/devices/envelope.py:272, src/api/routes_modules.py:15, and frontend/src/config/studioModules.ts:45.",
           "children": []
         },
         {
-          "title": "User Directions & PuppyPi Pro Operating Guide",
+          "title": "Daily Playbooks & PuppyPi Pro Operating Guide",
           "name": "04-user-directions",
+          "category": "User Guide",
           "file": "04-user-directions.md",
-          "prompt": "Step-by-step Hiwonder PuppyPi Pro operator handbook covering discovery, 3D room fusion, autonomous exploration with low-battery RTH and AprilTag #0, E-STOP safety, Spatial Memory curation, and Lab Architect citing src/api/routes_robots.py:1013, src/api/routes_twin.py:709, src/robot/explorer_engine.py:40, src/robot/patrol_engine.py:38, and src/ai/lab_architect.py:156.",
+          "prompt": "Step-by-step operator and maker playbooks covering CAD/PCB release packs, Foxglove .mcap telemetry playback, 3D room fusion, autonomous exploration with low-battery RTH, E-STOP safety, and Lab Architect citing src/api/routes_robots.py:478, src/api/routes_telemetry.py:11, src/microbit/pcb_exporter.py:443, and src/robot/explorer_engine.py:40.",
           "children": []
         }
       ]
     },
     {
-      "title": "Deep Dive",
+      "title": "Deep Dive & Operations",
       "name": "deep-dive",
+      "category": "Capabilities",
       "collapsed": false,
-      "prompt": "Document every subsystem, admin workflow, developer API, troubleshooting runbook, and full UI/API site tree citing src/lidar/composite_enhancer.py:61, src/robot/explorer_engine.py:238, src/robot/ssh_manager.py:536, and frontend/src/components/layout/EigeniaShell.tsx:67.",
+      "prompt": "Document every v2.5.0 subsystem, PolicyGate governance, admin workflow, developer API, troubleshooting runbook, and complete 19-route / 20-router site tree.",
       "children": [
         {
-          "title": "Capabilities Deep-Dive",
+          "title": "Capabilities Deep-Dive (v2.5.0)",
           "name": "03-capabilities-guide",
+          "category": "Capabilities",
           "file": "03-capabilities-guide.md",
-          "prompt": "Deep dive into 5-pass 3D camera+LD19+Depth V2 fusion, dual Three.js/Babylon.js rendering, autonomous patrol/explorer/RTH, Spatial Memory Pro + YOLO11n + SFace + Sentry, WonderEcho/OX voice, Lab Architect 5-tier co-design, Pi 5 3D BOM twin, and Neo4j+pgvector citing src/lidar/composite_enhancer.py:61, src/lidar/scene_reconstructor.py:744, src/robot/conversation_engine.py:921, src/robot/pi5_diagnostics.py:192, and src/graph/neo4j_store.py:184.",
+          "prompt": "Deep dive into all 5 modules, 28 PolicyGate-governed AI tools, Hybrid pgvector RAG, 2-layer RS-274X Carrier PCB export, Foxglove .mcap v0 telemetry, 5-pass 3D camera+LD19 fusion, and autonomous patrol/explorer citing src/security/policy_gate.py:31, src/data/knowledge_pipeline.py:248, src/telemetry/mcap_writer.py:67, src/microbit/pcb_exporter.py:52, and src/lidar/composite_enhancer.py:61.",
           "children": [
             {
               "title": "3D Camera + LD19 + Depth V2 Fusion",
               "name": "cap-3d-fusion",
+              "category": "Capabilities",
               "file": "03-capabilities-guide.md",
               "prompt": "Trace 5-pass composite enhancement, guided depth filtering, PBR normal baking, and combined .glb export in src/lidar/composite_enhancer.py:126 and src/lidar/scene_reconstructor.py:744.",
               "children": []
@@ -78,22 +94,25 @@
             {
               "title": "Autonomous Patrol, Explorer & Low-Battery RTH",
               "name": "cap-autonomy",
+              "category": "Capabilities",
               "file": "03-capabilities-guide.md",
-              "prompt": "Trace VFH obstacle avoidance, frontier dark-zone scoring, IMU yaw anchoring, and AprilTag #0 RTH in src/robot/patrol_engine.py:38 and src/robot/explorer_engine.py:93.",
+              "prompt": "Trace VFH obstacle avoidance, frontier dark-zone scoring, IMU yaw anchoring, and AprilTag #0 RTH in src/robot/patrol_engine.py:329 and src/robot/explorer_engine.py:40.",
               "children": []
             },
             {
               "title": "AI Vision, Spatial Memory Pro & Voice Assistant",
               "name": "cap-vision-voice",
+              "category": "Capabilities",
               "file": "03-capabilities-guide.md",
-              "prompt": "Trace YuNet/SFace/YOLO11n/AprilTag inference, Sentry Guard, and Piper/Whisper OX conversation loop in src/vision/robot_ai_vision.py:274, src/robot/sentry_manager.py:75, and src/robot/conversation_engine.py:921.",
+              "prompt": "Trace YuNet/SFace/YOLO11n/AprilTag inference, Sentry Guard, and Piper/Whisper OX conversation loop in src/vision/robot_ai_vision.py:674 and src/robot/voice_manager.py:781.",
               "children": []
             },
             {
-              "title": "Lab Architect & Universal Hardware Envelope",
+              "title": "Hardware CAD Lab, Carrier PCB & PolicyGate",
               "name": "cap-architect",
+              "category": "Capabilities",
               "file": "03-capabilities-guide.md",
-              "prompt": "Trace 5-tier creativity co-design, 6 device profiles, micro:bit USB bridge, and cloud-free Pi Zero clip harvesting in src/ai/lab_architect.py:156, src/devices/envelope.py:272, and src/devices/local_camera_bridge.py:40.",
+              "prompt": "Trace CSG CAD Auto-Clear, 2-layer Carrier PCB Gerbers, PolicyGate SHA-256 audit, and Hybrid pgvector RAG in src/microbit/cad_kernel.py:1132, src/microbit/pcb_exporter.py:443, and src/security/policy_gate.py:37.",
               "children": []
             }
           ]
@@ -101,29 +120,33 @@
         {
           "title": "Admin & Fleet Operations Guide",
           "name": "05-admin-guide",
+          "category": "Administration",
           "file": "05-admin-guide.md",
-          "prompt": "Document Docker Compose operations, PG18+pgvector and Neo4j 5 persistence, ROS 1 to ROS 2 persistent auto-boot systemd service, Pi 5 PMIC/USB power budget, stale log cleanup, Fernet secret encryption, and 2nd Pi 5 workbench setup citing docker-compose.yml:1, src/db/crypto.py:35, src/robot/ssh_manager.py:536, src/robot/ssh_manager.py:2556, and src/robot/pi5_diagnostics.py:192.",
+          "prompt": "Document 4-container Docker Compose operations, PG18 partitioned studio_audit_events with RLS + pam_jit_leases + studio_knowledge_chunks, PolicyGate SHA-256 chain verification (/api/policy/audit/verify), Fernet encryption, ROS 1/2 auto-boot, Pi 5 PMIC/USB diagnostics, and docker builder prune -f hygiene citing docker-compose.yml:1, src/db/audit_store.py:278, src/data/knowledge_pipeline.py:248, src/api/routes_policy.py:129, src/db/crypto.py:35, src/robot/ssh_manager.py:536, and src/robot/pi5_diagnostics.py:192.",
           "children": []
         },
         {
           "title": "Developer Architecture & API Reference",
           "name": "06-developer-guide",
+          "category": "Developer Guide",
           "file": "06-developer-guide.md",
-          "prompt": "Detail backend src/ and frontend/src/ architecture, full FastAPI REST/WS router catalog, ROSBridge auto-type watchdog, stdlib PTY SSH runner, pytest suite, and Senior Architect + Tailwind/shadcn engineering standards citing src/app/factory.py:119, src/api/routes_twin.py:36, src/api/routes_robots.py:67, src/robot/ssh_manager.py:746, and frontend/src/lib/api.ts:21.",
+          "prompt": "Detail backend src/ and frontend/src/ architecture, all 20 FastAPI router/endpoint groups (247 OpenAPI paths), ROSBridge watchdog, stdlib PTY SSH runner, and pytest suite citing src/app/factory.py:179, src/api/routes_modules.py:11, src/api/routes_telemetry.py:11, src/api/routes_policy.py:19, and src/robot/ssh_manager.py:787.",
           "children": []
         },
         {
           "title": "Support & Troubleshooting Runbook",
           "name": "07-support-troubleshooting",
+          "category": "Support",
           "file": "07-support-troubleshooting.md",
-          "prompt": "Battle-tested PuppyPi Pro failure runbook covering LD19 charge-only vs 4-wire data USB cable, Linux 15-char pkill duplicate ldlidar fix, WonderEcho black USB 2.0 port 1-2 stability, /dev/video0 and /tmp log permissions, ROSBridge reconnect watchdog, and low-battery RTH citing src/robot/ssh_manager.py:2327, src/robot/ssh_manager.py:2431, src/robot/pi5_diagnostics.py:192, src/robot/patrol_engine.py:316, and src/robot/voice_manager.py:780.",
+          "prompt": "Field-verified v2.5.0 troubleshooting runbook covering Docker Desktop wedged com.docker.backend / overlayfs recovery, clean --no-cache .next rebuilds, chrome://inspect/#remote-debugging, LD19/ROS 2/WonderEcho hardware fixes, OpenRouter fallback, MCAP import/export checks, PCB DRC warnings, and CAD Auto-Clear citing docker-compose.yml:1, Dockerfile.frontend:6, src/robot/pi5_diagnostics.py:637, src/robot/ssh_manager.py:2431, src/vision/openrouter_client.py:293, src/telemetry/recorder.py:307, src/microbit/pcb_exporter.py:276, and src/microbit/cad_kernel.py:1132.",
           "children": []
         },
         {
-          "title": "Complete UI & API Site Tree",
+          "title": "Complete UI & API Site Tree (v2.5.0)",
           "name": "08-site-tree",
+          "category": "Reference",
           "file": "08-site-tree.md",
-          "prompt": "Exhaustive map of all 12 Next.js routes (/welcome through /wiki), URL query tabs, slide-over drawers, Cmd+K command palette actions, and all 9 backend FastAPI routers citing frontend/src/components/layout/EigeniaShell.tsx:67, frontend/src/components/layout/CommandPalette.tsx:50, src/app/factory.py:119, src/api/routes_devices.py:30, and src/api/routes_ai_vision.py:36.",
+          "prompt": "Exhaustive v2.5.0 map of all 19 Next.js 16 routes (/ through /playback and /wiki), 5 activatable modules + 22 submodules + 5 presets, all 20 FastAPI routers (247 OpenAPI paths), query tabs, slide-over drawers (ModuleActivatorDrawer, CommandPalette), and keyboard shortcuts (Cmd+K, I, Space, Left/Right, Cmd+Z) citing frontend/src/config/studioModules.ts:45, frontend/src/components/layout/EigeniaShell.tsx:62, frontend/src/components/layout/ModuleActivatorDrawer.tsx:12, frontend/src/components/layout/CommandPalette.tsx:57, src/api/routes_modules.py:15, and src/app/factory.py:319.",
           "children": []
         }
       ]

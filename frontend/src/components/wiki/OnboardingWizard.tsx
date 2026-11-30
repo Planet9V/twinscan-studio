@@ -12,12 +12,16 @@ import {
   CheckCircle2,
   Cpu,
   Database,
+  Gamepad2,
+  Layers,
   Loader2,
+  Play,
   Radar,
   RefreshCw,
   Rocket,
   Route,
   ShieldCheck,
+  SlidersHorizontal,
   Sparkles,
   Wrench,
   XCircle,
@@ -26,6 +30,13 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { InteractiveSurface } from "@/components/ui/InteractiveSurface";
+import {
+  STUDIO_MODULES,
+  STUDIO_PRESETS,
+  type StudioPresetDef,
+  type StudioPresetId,
+} from "@/config/studioModules";
+import { useStudioModules } from "@/context/StudioModuleContext";
 import { fetchHealth, fetchLidarSettings, type LidarSettings } from "@/lib/api";
 import { listRobots, type RobotRecord } from "@/lib/robotApi";
 import { cn } from "@/lib/utils";
@@ -139,6 +150,106 @@ interface BlueprintStep {
   wikiLabel: string;
 }
 
+interface PresetRecommendation {
+  preset: StudioPresetDef;
+  reason: string;
+}
+
+function recommendWorkspacePreset(role: RoleId, hardware: Set<HardwareId>): PresetRecommendation {
+  const pick = (id: StudioPresetId): StudioPresetDef =>
+    STUDIO_PRESETS.find((p) => p.id === id) ?? STUDIO_PRESETS[0];
+
+  const hasPuppy = hardware.has("puppypi");
+  const hasHardwareBench = hardware.has("microbit") || hardware.has("pi5_workbench");
+  const hasCameras = hardware.has("local_cameras");
+
+  if (role === "admin" || role === "developer" || hardware.size >= 4) {
+    return {
+      preset: pick("full_studio"),
+      reason:
+        role === "admin" || role === "developer"
+          ? "Unlocks all 5 Studio Modules and 19 workspaces for full-stack fleet governance, Neo4j graph inspection, and CAD/API engineering."
+          : "You selected 4+ hardware envelopes — Full Studio enables every robotics, spatial, CAD, vision, and voice workspace.",
+    };
+  }
+
+  if (!hasPuppy && hasHardwareBench) {
+    return {
+      preset: pick("hardware_maker"),
+      reason:
+        "Runs with zero robot polling overhead while enabling Hardware & CAD Lab, ERC schematics, CSG enclosures, Carrier PCB Gerbers, and Device Flasher.",
+    };
+  }
+
+  if (hasCameras && !hasHardwareBench) {
+    return {
+      preset: pick("spatial_scanner"),
+      reason:
+        "Focuses on 3D Spatial Twin, SLAM Mapping, Photo-to-3D Room Studio, Overwatch multi-camera calibration, and .mcap telemetry playback.",
+    };
+  }
+
+  if (role === "operator" && hasPuppy) {
+    return {
+      preset: pick("robot_operator"),
+      reason:
+        "Equips Drive & FPV, Waypoint Patrol, Autonomous Explore, .mcap Telemetry Playback, Rooms 3D, and SLAM Mapping for field missions.",
+    };
+  }
+
+  return {
+    preset: pick("guided_starter"),
+    reason:
+      "Balanced first-run workspace pairing Hardware & CAD Lab + Carrier PCB Fab with Robot Drive, .mcap Telemetry Playback, and Core System.",
+  };
+}
+
+const QUICKSTART_LAUNCHPAD: Array<{
+  href: string;
+  title: string;
+  subtitle: string;
+  badge: string;
+  icon: React.ComponentType<{ className?: string }>;
+  wikiSlug?: string;
+}> = [
+  {
+    href: "/microbit",
+    title: "Hardware & CAD Lab",
+    subtitle: "Wire Pi 5 / micro:bit circuits, 3D split-lid CAD & Carrier PCB Gerbers",
+    badge: "Hardware & CAD",
+    icon: Cpu,
+  },
+  {
+    href: "/playback",
+    title: "Telemetry Playback",
+    subtitle: "Record missions, scrub synchronized LiDAR & export Foxglove .mcap",
+    badge: ".mcap Replay",
+    icon: Play,
+  },
+  {
+    href: "/twin",
+    title: "Spatial LiDAR Twin",
+    subtitle: "Live 2D LD19 radar, Three.js / Babylon.js 3D twin & .glb room export",
+    badge: "3D Twin",
+    icon: Radar,
+  },
+  {
+    href: "/control",
+    title: "Robot Control & FPV",
+    subtitle: "Live FPV camera, 0.5 s dead-man drive pad & 38 body action groups",
+    badge: "Teleop",
+    icon: Gamepad2,
+  },
+  {
+    href: "/wiki?tab=docs",
+    title: "Wiki Documentation",
+    subtitle: "Read 00-introduction & 11 source-traced architecture & field guides",
+    badge: "Docs",
+    icon: BookOpen,
+    wikiSlug: "00-introduction",
+  },
+];
+
 function buildBlueprint(
   role: RoleId,
   hardware: Set<HardwareId>,
@@ -213,7 +324,7 @@ function buildBlueprint(
       {
         step: 2,
         title: "Explore the Interactive Site Tree & API Surface",
-        detail: "Inspect all 12 Next.js App Router workspaces and backend route modules visually.",
+        detail: "Inspect all 19 Next.js App Router workspaces across 5 Studio Modules and backend route modules visually.",
         href: "/wiki?tab=sitetree",
         cta: "Open Site Tree",
         wikiSlug: "08-site-tree",
@@ -314,11 +425,14 @@ function buildBlueprint(
 }
 
 export function OnboardingWizard({ onOpenWikiPage }: OnboardingWizardProps): React.JSX.Element {
+  const { activePreset, activeModules, applyPreset, setDrawerOpen } = useStudioModules();
+
   const [step, setStep] = useState<1 | 2 | 3 | 4>(1);
   const [role, setRole] = useState<RoleId>("maker");
   const [hardware, setHardware] = useState<Set<HardwareId>>(
     () => new Set<HardwareId>(["puppypi", "pi5_workbench"])
   );
+  const [applyingPreset, setApplyingPreset] = useState<StudioPresetId | null>(null);
 
   const [readiness, setReadiness] = useState<ReadinessState>({
     probing: false,
@@ -382,6 +496,28 @@ export function OnboardingWizard({ onOpenWikiPage }: OnboardingWizardProps): Rea
       return next;
     });
   };
+
+  const recommended = useMemo(
+    () => recommendWorkspacePreset(role, hardware),
+    [role, hardware]
+  );
+
+  const activePresetDef = useMemo(
+    () => STUDIO_PRESETS.find((p) => p.id === activePreset) ?? null,
+    [activePreset]
+  );
+
+  const handleApplyPreset = useCallback(
+    async (presetId: StudioPresetId) => {
+      setApplyingPreset(presetId);
+      try {
+        await applyPreset(presetId);
+      } finally {
+        setApplyingPreset(null);
+      }
+    },
+    [applyPreset]
+  );
 
   const blueprint = useMemo(
     () => buildBlueprint(role, hardware, readiness),
@@ -546,6 +682,90 @@ export function OnboardingWizard({ onOpenWikiPage }: OnboardingWizardProps): Rea
                   </button>
                 );
               })}
+            </div>
+
+            <div className="rounded-xl border border-eigenia-orange/35 bg-eigenia-obsidian/80 p-3.5 space-y-3">
+              <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
+                <div className="space-y-1">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <Badge variant="default">Recommended Profile</Badge>
+                    <span className="text-xs font-semibold text-white">
+                      {recommended.preset.label}
+                    </span>
+                    <Badge variant="sky">
+                      {recommended.preset.activeModules.length}/{STUDIO_MODULES.length} Modules
+                    </Badge>
+                    {activePreset === recommended.preset.id && (
+                      <Badge variant="sky">Active Now</Badge>
+                    )}
+                  </div>
+                  <p className="text-xs leading-relaxed text-eigenia-muted">
+                    {recommended.reason}
+                  </p>
+                </div>
+
+                <div className="flex shrink-0 flex-wrap items-center gap-2">
+                  <Button
+                    size="sm"
+                    variant={activePreset === recommended.preset.id ? "sky" : "default"}
+                    disabled={applyingPreset !== null}
+                    onClick={() => void handleApplyPreset(recommended.preset.id)}
+                  >
+                    {applyingPreset === recommended.preset.id ? (
+                      <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                    ) : (
+                      <CheckCircle2 className="h-3.5 w-3.5" />
+                    )}
+                    {activePreset === recommended.preset.id
+                      ? `Applied: ${recommended.preset.label}`
+                      : `Apply ${recommended.preset.label}`}
+                  </Button>
+                  <Button
+                    size="sm"
+                    variant="secondary"
+                    onClick={() => setDrawerOpen(true)}
+                  >
+                    <SlidersHorizontal className="h-3.5 w-3.5" />
+                    Modules ({activeModules.length}/{STUDIO_MODULES.length})
+                  </Button>
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-5">
+                {STUDIO_PRESETS.map((preset) => {
+                  const isActive = activePreset === preset.id;
+                  const isRec = recommended.preset.id === preset.id;
+                  return (
+                    <button
+                      key={preset.id}
+                      type="button"
+                      onClick={() => void handleApplyPreset(preset.id)}
+                      className={cn(
+                        "flex flex-col justify-between gap-1 rounded-lg border p-2.5 text-left transition-all motion-reduce:transition-none",
+                        isActive
+                          ? "border-eigenia-orange bg-eigenia-orange/15 text-white"
+                          : isRec
+                            ? "border-eigenia-sky/50 bg-eigenia-shell text-eigenia-ink hover:border-eigenia-orange/60"
+                            : "border-white/10 bg-eigenia-shell/60 text-eigenia-muted hover:border-white/25 hover:text-white"
+                      )}
+                    >
+                      <div className="flex items-center justify-between gap-1">
+                        <span className="truncate text-[11px] font-semibold text-white">
+                          {preset.label}
+                        </span>
+                        {isActive ? (
+                          <CheckCircle2 className="h-3 w-3 shrink-0 text-eigenia-orange" />
+                        ) : isRec ? (
+                          <Sparkles className="h-3 w-3 shrink-0 text-eigenia-sky" />
+                        ) : null}
+                      </div>
+                      <span className="font-mono text-[9px] text-eigenia-muted">
+                        {preset.activeModules.length} modules
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
             </div>
 
             <div className="flex items-center justify-between border-t border-white/10 pt-3">
@@ -732,40 +952,134 @@ export function OnboardingWizard({ onOpenWikiPage }: OnboardingWizardProps): Rea
               Re-Configure Wizard
             </Button>
           </CardHeader>
-          <CardContent className="space-y-3">
-            {blueprint.map((b) => (
-              <div
-                key={b.step}
-                className="flex flex-col gap-3 rounded-xl border border-white/10 bg-eigenia-obsidian p-3.5 transition-colors hover:border-eigenia-orange/50 sm:flex-row sm:items-center sm:justify-between"
-              >
-                <div className="flex items-start gap-3">
-                  <div className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full border border-eigenia-orange/60 bg-eigenia-orange/20 font-mono text-xs font-bold text-eigenia-orange">
-                    {b.step}
-                  </div>
-                  <div className="space-y-1">
-                    <div className="text-sm font-semibold text-white">{b.title}</div>
-                    <p className="text-xs leading-relaxed text-eigenia-muted">{b.detail}</p>
-                  </div>
+          <CardContent className="space-y-4">
+            {/* Active Workspace Profile & 1-Click Apply Strip */}
+            <div className="flex flex-col gap-3 rounded-xl border border-eigenia-sky/35 bg-eigenia-obsidian/90 p-3.5 sm:flex-row sm:items-center sm:justify-between">
+              <div className="space-y-1">
+                <div className="flex flex-wrap items-center gap-2">
+                  <Layers className="h-3.5 w-3.5 text-eigenia-sky" />
+                  <span className="text-xs font-semibold text-white">
+                    Active Profile: {activePresetDef?.label ?? "Custom"}
+                  </span>
+                  <Badge variant="sky">
+                    {activeModules.length}/{STUDIO_MODULES.length} Modules Active
+                  </Badge>
+                  {activePreset !== recommended.preset.id && (
+                    <Badge variant="amber">Recommended: {recommended.preset.label}</Badge>
+                  )}
                 </div>
-
-                <div className="flex shrink-0 flex-wrap items-center gap-2">
+                <p className="text-xs text-eigenia-muted">{recommended.reason}</p>
+              </div>
+              <div className="flex shrink-0 flex-wrap items-center gap-2">
+                {activePreset !== recommended.preset.id && (
                   <Button
                     size="sm"
-                    variant="ghost"
-                    onClick={() => onOpenWikiPage(b.wikiSlug)}
+                    variant="default"
+                    disabled={applyingPreset !== null}
+                    onClick={() => void handleApplyPreset(recommended.preset.id)}
                   >
-                    <BookOpen className="h-3.5 w-3.5" />
-                    {b.wikiLabel}
+                    {applyingPreset === recommended.preset.id ? (
+                      <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                    ) : (
+                      <CheckCircle2 className="h-3.5 w-3.5" />
+                    )}
+                    Apply {recommended.preset.label}
                   </Button>
-                  <Button size="sm" variant="default" asChild>
-                    <Link href={b.href}>
-                      {b.cta}
-                      <ArrowRight className="h-3.5 w-3.5" />
-                    </Link>
-                  </Button>
-                </div>
+                )}
+                <Button size="sm" variant="secondary" onClick={() => setDrawerOpen(true)}>
+                  <SlidersHorizontal className="h-3.5 w-3.5" />
+                  Toggle Modules ({activeModules.length}/{STUDIO_MODULES.length})
+                </Button>
               </div>
-            ))}
+            </div>
+
+            <div className="space-y-3">
+              {blueprint.map((b) => (
+                <div
+                  key={b.step}
+                  className="flex flex-col gap-3 rounded-xl border border-white/10 bg-eigenia-obsidian p-3.5 transition-colors hover:border-eigenia-orange/50 sm:flex-row sm:items-center sm:justify-between"
+                >
+                  <div className="flex items-start gap-3">
+                    <div className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full border border-eigenia-orange/60 bg-eigenia-orange/20 font-mono text-xs font-bold text-eigenia-orange">
+                      {b.step}
+                    </div>
+                    <div className="space-y-1">
+                      <div className="text-sm font-semibold text-white">{b.title}</div>
+                      <p className="text-xs leading-relaxed text-eigenia-muted">{b.detail}</p>
+                    </div>
+                  </div>
+
+                  <div className="flex shrink-0 flex-wrap items-center gap-2">
+                    <Button
+                      size="sm"
+                      variant="ghost"
+                      onClick={() => onOpenWikiPage(b.wikiSlug)}
+                    >
+                      <BookOpen className="h-3.5 w-3.5" />
+                      {b.wikiLabel}
+                    </Button>
+                    <Button size="sm" variant="default" asChild>
+                      <Link href={b.href}>
+                        {b.cta}
+                        <ArrowRight className="h-3.5 w-3.5" />
+                      </Link>
+                    </Button>
+                  </div>
+                </div>
+              ))}
+            </div>
+
+            {/* Interactive First-User Quickstart Launchpad */}
+            <div className="space-y-2.5 border-t border-white/10 pt-3">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex items-center gap-2 font-mono text-[11px] font-semibold uppercase tracking-wider text-eigenia-sky">
+                  <Rocket className="h-3.5 w-3.5 text-eigenia-orange" />
+                  First-User Quickstart Launchpad
+                </div>
+                <span className="font-mono text-[10px] text-eigenia-muted">
+                  Direct shortcuts to core v2.5.0 workspaces
+                </span>
+              </div>
+              <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2 lg:grid-cols-5">
+                {QUICKSTART_LAUNCHPAD.map((item) => {
+                  const Icon = item.icon;
+                  return (
+                    <Link
+                      key={item.href}
+                      href={item.href}
+                      onClick={
+                        item.wikiSlug
+                          ? (e) => {
+                              e.preventDefault();
+                              onOpenWikiPage(item.wikiSlug!);
+                            }
+                          : undefined
+                      }
+                      className="group flex flex-col justify-between gap-2 rounded-xl border border-white/10 bg-eigenia-obsidian p-3 text-left transition-all hover:border-eigenia-orange/60 hover:bg-eigenia-shell motion-reduce:transition-none"
+                    >
+                      <div className="space-y-1.5">
+                        <div className="flex items-center justify-between gap-1.5">
+                          <Icon className="h-4 w-4 text-eigenia-orange" />
+                          <Badge variant="neutral" className="text-[9px]">
+                            {item.badge}
+                          </Badge>
+                        </div>
+                        <div className="text-xs font-semibold text-white group-hover:text-eigenia-orange">
+                          {item.title}
+                        </div>
+                        <p className="text-[11px] leading-relaxed text-eigenia-muted">
+                          {item.subtitle}
+                        </p>
+                      </div>
+                      <div className="flex items-center gap-1 font-mono text-[10px] text-eigenia-sky">
+                        <span>{item.href}</span>
+                        <ArrowRight className="h-3 w-3 transition-transform group-hover:translate-x-0.5 motion-reduce:transition-none" />
+                      </div>
+                    </Link>
+                  );
+                })}
+              </div>
+            </div>
           </CardContent>
         </Card>
       )}

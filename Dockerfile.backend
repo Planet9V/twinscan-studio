@@ -30,6 +30,9 @@ COPY docs /app/docs
 
 RUN mkdir -p /app/data/uploads
 
+ENV HOST=0.0.0.0 \
+    PORT=8000
+
 EXPOSE 8000
 
-CMD ["uvicorn", "src.app.factory:create_app", "--factory", "--host", "0.0.0.0", "--port", "8000"]
+CMD ["sh", "-c", "exec uvicorn src.app.factory:create_app --factory --host \"$HOST\" --port \"$PORT\""]

@@ -1182,3 +1182,77 @@ export async function deleteCustomComponent(
     method: "DELETE",
   });
 }
+
+export interface ShipwrightEnvelopeV2 {
+  schema_version: "hardware.envelope/v2" | string;
+  family_id: string;
+  family_name: string;
+  revision: { seq: number; sha256: string; source: string };
+  decisions: Array<{ id: string; topic: string; unit_id?: string; choice: string; status: string }>;
+  units: Array<{
+    unit_id: string;
+    project_id: string;
+    name: string;
+    board_id: string;
+    product_family?: Record<string, unknown>;
+    bom: Array<Record<string, unknown>>;
+    wiring: Array<Record<string, unknown>>;
+    erc: { ok: boolean; conflicts: string[]; warnings: string[] };
+    mechanics: {
+      printer_id: string;
+      outer_dims_mm: number[];
+      estimated_filament_g: number;
+      filament_cost_usd: number;
+      collision_count: number;
+      toolhead_map: Record<string, string>;
+    };
+    unit_cost_rollup: {
+      prototype_bom_usd: number;
+      filament_cost_usd: number;
+      total_prototype_unit_usd: number;
+      fba_small_standard_compliant: boolean;
+    };
+  }>;
+  economics: {
+    total_prototype_cost_usd: number;
+    total_filament_g: number;
+    recommended_printer: string;
+    sku_ladder: Array<{ sku: string; retail_usd: number; cogs_1k_usd: number; dtc_margin_pct: number }>;
+  };
+  claims: Array<Record<string, unknown>>;
+}
+
+export async function getShipwrightEnvelope(
+  projectId: string,
+  includeSiblings = true
+): Promise<{ ok: boolean; envelope: ShipwrightEnvelopeV2 }> {
+  return mbReq(
+    `/api/integrations/shipwright/projects/${encodeURIComponent(projectId)}/envelope?include_siblings=${includeSiblings ? "true" : "false"}`
+  );
+}
+
+export async function runShipwrightJob(
+  jobType: "erc" | "cad" | "snapmaker_3mf" | "pcb" | "firmware",
+  payload: {
+    project_id: string;
+    callback_url?: string;
+    lease_id?: string;
+    include_artifact_b64?: boolean;
+    fmt?: string;
+  }
+): Promise<{
+  ok: boolean;
+  job_type: string;
+  project_id: string;
+  summary: Record<string, unknown>;
+  artifact_filename?: string;
+  artifact_bytes_len?: number;
+  artifact_sha256?: string;
+  artifact_b64?: string;
+}> {
+  return mbReq(`/api/integrations/shipwright/jobs/${encodeURIComponent(jobType)}`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload),
+  });
+}

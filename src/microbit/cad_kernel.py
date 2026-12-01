@@ -11,6 +11,7 @@ and binary ``.STL`` (with optional material shrinkage compensation).
 from __future__ import annotations
 
 import io
+import json
 import math
 import os
 import sys
@@ -660,8 +661,14 @@ def evaluate_cad_document(
     return mesh, dfm, feature_errors
 
 
-def _export_3mf_bytes(mesh: trimesh.Trimesh, model_name: str = "Eigenia CAD Solid") -> bytes:
-    """Serialize a watertight Trimesh to a valid 3MF Core Spec v1.2.3 ZIP archive (millimeters)."""
+def _export_3mf_bytes(
+    mesh: trimesh.Trimesh,
+    model_name: str = "Eigenia CAD Solid",
+    *,
+    printer_id: Optional[str] = None,
+    toolhead_map: Optional[Dict[str, str]] = None,
+) -> bytes:
+    """Serialize a watertight Trimesh to a 3MF Core Spec v1.2.3 archive with optional Snapmaker U1 metadata."""
     verts = mesh.vertices
     faces = mesh.faces
     v_lines = [f'          <vertex x="{v[0]:.4f}" y="{v[1]:.4f}" z="{v[2]:.4f}" />' for v in verts]
@@ -691,6 +698,8 @@ def _export_3mf_bytes(mesh: trimesh.Trimesh, model_name: str = "Eigenia CAD Soli
         '<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">\n'
         '  <Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml" />\n'
         '  <Default Extension="model" ContentType="application/vnd.ms-package.3dmanufacturing-3dmodel+xml" />\n'
+        '  <Default Extension="config" ContentType="application/xml" />\n'
+        '  <Default Extension="json" ContentType="application/json" />\n'
         "</Types>\n"
     )
     rels = (
@@ -704,6 +713,37 @@ def _export_3mf_bytes(mesh: trimesh.Trimesh, model_name: str = "Eigenia CAD Soli
         zf.writestr("[Content_Types].xml", content_types)
         zf.writestr("_rels/.rels", rels)
         zf.writestr("3D/3dmodel.model", model_xml)
+        if printer_id == "snapmaker_u1" or toolhead_map:
+            effective_tools = dict(
+                toolhead_map
+                or {
+                    "T0": "petg_chassis",
+                    "T1": "petg_cream_accent_stitch",
+                    "T2": "tpu_95a_gasket_bumper",
+                    "T3": "pva_soluble_support",
+                }
+            )
+            model_settings_xml = (
+                '<?xml version="1.0" encoding="UTF-8"?>\n'
+                "<config>\n"
+                '  <object id="1">\n'
+                f'    <metadata key="name" value="{model_name}"/>\n'
+                '    <metadata key="extruder" value="1"/>\n'
+                '    <part id="1" subtype="normal_part">\n'
+                f'      <metadata key="name" value="{model_name} Chassis (T0)"/>\n'
+                '      <metadata key="extruder" value="1"/>\n'
+                "    </part>\n"
+                "  </object>\n"
+                "</config>\n"
+            )
+            manifest = {
+                "printer_id": printer_id or "snapmaker_u1",
+                "bed_mm": [270, 270, 270],
+                "toolheads": 4,
+                "toolhead_map": effective_tools,
+            }
+            zf.writestr("Metadata/model_settings.config", model_settings_xml)
+            zf.writestr("Metadata/snapmaker_u1_manifest.json", json.dumps(manifest, indent=2))
     return buf.getvalue()
 
 
@@ -1150,7 +1190,15 @@ def export_cad_mesh(
 
     f = fmt.lower().lstrip(".")
     if f == "3mf":
-        return _export_3mf_bytes(out_mesh), dfm
+        return (
+            _export_3mf_bytes(
+                out_mesh,
+                model_name=str(doc.get("name") or "Eigenia CAD Solid"),
+                printer_id=str(doc.get("printer_id") or "") or None,
+                toolhead_map=doc.get("toolhead_map") if isinstance(doc.get("toolhead_map"), dict) else None,
+            ),
+            dfm,
+        )
     if f not in {"stl", "glb"}:
         f = "stl"
     return bytes(out_mesh.export(file_type=f)), dfm

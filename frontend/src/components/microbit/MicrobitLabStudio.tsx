@@ -94,6 +94,7 @@ import {
 import { AgentTraceCard } from "@/components/shared/AgentTraceCard";
 import { CopilotResearchCard } from "@/components/microbit/CopilotResearchCard";
 import { DesignFileImportModal } from "@/components/microbit/DesignFileImportModal";
+import { PairedDuoStagePanel } from "@/components/microbit/PairedDuoStagePanel";
 import { StepUpApprovalModal } from "@/components/shared/StepUpApprovalModal";
 import { ProactiveFixBanner } from "@/components/shared/ProactiveFixBanner";
 import { useCopilotAgent } from "@/hooks/useCopilotAgent";
@@ -120,6 +121,7 @@ import {
   getMicrobitCatalog,
   getMicrobitHardwareStatus,
   getPrototypeSummary,
+  getShipwrightEnvelope,
   importCadMeshFile,
   listMicrobitProjects,
   parseDesignFile,
@@ -272,6 +274,8 @@ export function MicrobitLabStudio(): React.JSX.Element {
   // 4-View Full-Bleed CAD & Print Plate Studio State
   const [activeStage, setActiveStage] = useState<StudioStageId>("concept");
   const [bottomTab, setBottomTab] = useState<BottomWorkbenchTab>("cad");
+  const [studioLens, setStudioLens] = useState<"showcase" | "workbench" | "paired_duo">("workbench");
+  const [embedMode, setEmbedMode] = useState<boolean>(false);
   const [viewMode, setViewMode] = useState<"physical" | "schematic" | "structure" | "plate">("physical");
   const [renderMode, setRenderMode] = useState<RenderMaterialMode>("solid");
   const [caliperMode, setCaliperMode] = useState<boolean>(false);
@@ -301,6 +305,19 @@ export function MicrobitLabStudio(): React.JSX.Element {
       // ignore storage read errors
     } finally {
       setLayoutHydrated(true);
+    }
+    try {
+      const params = new URLSearchParams(window.location.search);
+      const lensParam = params.get("lens");
+      if (lensParam === "showcase" || lensParam === "workbench" || lensParam === "paired_duo") {
+        setStudioLens(lensParam);
+      }
+      if (params.get("embed") === "shipwright") {
+        setEmbedMode(true);
+        if (!lensParam) setStudioLens("showcase");
+      }
+    } catch {
+      // ignore URL search errors
     }
   }, []);
 
@@ -2009,27 +2026,53 @@ export function MicrobitLabStudio(): React.JSX.Element {
     );
   };
 
-  const leftDockedPanels = workspaceLayout.canvasMaximized
+  const isShowcaseLens = studioLens === "showcase";
+  const hideDockedChrome = workspaceLayout.canvasMaximized || isShowcaseLens;
+  const leftDockedPanels = hideDockedChrome
     ? []
     : (["parts", "copilot"] as const).filter(
       (id) => workspaceLayout.panels[id].mode === "docked" && workspaceLayout.panels[id].dockSide === "left"
     );
-  const rightDockedPanels = workspaceLayout.canvasMaximized
+  const rightDockedPanels = hideDockedChrome
     ? []
     : (["parts", "copilot"] as const).filter(
       (id) => workspaceLayout.panels[id].mode === "docked" && workspaceLayout.panels[id].dockSide === "right"
     );
   const bottomWorkbenchDocked =
-    !workspaceLayout.canvasMaximized && workspaceLayout.panels.workbench.mode === "docked";
-  const floatingOrMaxPanels = (["parts", "copilot", "workbench"] as const).filter((id) => {
-    const m = workspaceLayout.panels[id].mode;
-    return m === "floating" || m === "maximized";
-  });
-  const minimizedPanels = (["parts", "copilot", "workbench"] as const).filter(
-    (id) =>
-      workspaceLayout.panels[id].mode === "minimized" ||
-      (workspaceLayout.canvasMaximized && workspaceLayout.panels[id].mode === "docked")
-  );
+    !hideDockedChrome && workspaceLayout.panels.workbench.mode === "docked";
+  const floatingOrMaxPanels = isShowcaseLens
+    ? []
+    : (["parts", "copilot", "workbench"] as const).filter((id) => {
+        const m = workspaceLayout.panels[id].mode;
+        return m === "floating" || m === "maximized";
+      });
+  const minimizedPanels = isShowcaseLens
+    ? []
+    : (["parts", "copilot", "workbench"] as const).filter(
+        (id) =>
+          workspaceLayout.panels[id].mode === "minimized" ||
+          (workspaceLayout.canvasMaximized && workspaceLayout.panels[id].mode === "docked")
+      );
+
+  const handleExportEnvelopeV2 = async () => {
+    if (!project?.id) return;
+    try {
+      setBusy("Exporting Shipwright hardware.envelope/v2 JSON...");
+      const res = await getShipwrightEnvelope(project.id, true);
+      const blob = new Blob([JSON.stringify(res.envelope, null, 2)], { type: "application/json" });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = `hardware_envelope_v2_${project.id}.json`;
+      a.click();
+      URL.revokeObjectURL(url);
+      setNotice(`Exported hardware.envelope/v2 for ${res.envelope.family_name} (${res.envelope.units.length} unit(s)).`);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Failed to export Shipwright Envelope v2.");
+    } finally {
+      setBusy(null);
+    }
+  };
 
   return (
     <div className="space-y-2.5">
@@ -2199,12 +2242,49 @@ export function MicrobitLabStudio(): React.JSX.Element {
               )}
               <span className="hidden sm:inline">{workspaceLayout.headerCompact ? "Expand" : "Compact"}</span>
             </Button>
+
+            {/* Dual-Lens Switcher (Showcase <-> Workbench <-> Paired Duo) & Envelope v2 */}
+            <div className="flex items-center gap-0.5 rounded-md border border-cyan-500/30 bg-slate-900 p-0.5 text-[11px]">
+              {(
+                [
+                  { id: "showcase", label: "Showcase" },
+                  { id: "workbench", label: "Workbench" },
+                  { id: "paired_duo", label: "Paired Duo" },
+                ] as const
+              ).map((lens) => (
+                <button
+                  key={lens.id}
+                  type="button"
+                  onClick={() => setStudioLens(lens.id)}
+                  className={cn(
+                    "rounded px-2 py-1 font-medium transition-colors cursor-pointer",
+                    studioLens === lens.id
+                      ? "bg-orange-500 text-black font-semibold"
+                      : "text-slate-300 hover:text-white"
+                  )}
+                >
+                  {lens.label}
+                </button>
+              ))}
+            </div>
+
+            <Button
+              size="sm"
+              variant="outline"
+              disabled={Boolean(busy)}
+              onClick={() => void handleExportEnvelopeV2()}
+              title="Download Shipwright Canonical hardware.envelope/v2 JSON"
+              className="h-8 gap-1 border-cyan-500/40 px-2.5 text-xs text-cyan-200 hover:bg-slate-800 cursor-pointer"
+            >
+              <ExternalLink className="h-3.5 w-3.5" />
+              Envelope v2
+            </Button>
           </div>
         </CardContent>
       </Card>
 
-      {/* 5-Stage Guided Pipeline Rail (hidden when compact header or canvas maximize is active) */}
-      {!workspaceLayout.headerCompact && !workspaceLayout.canvasMaximized && (
+      {/* 5-Stage Guided Pipeline Rail (hidden in embed/showcase/compact/maximized mode) */}
+      {!embedMode && !isShowcaseLens && !workspaceLayout.headerCompact && !workspaceLayout.canvasMaximized && (
         <StudioStageRail
           activeStage={activeStage}
           attachmentsCount={project.attachments.length}
@@ -2818,6 +2898,41 @@ export function MicrobitLabStudio(): React.JSX.Element {
                       </span>
                     </div>
                   )}
+
+                  {isShowcaseLens && (
+                    <div className="absolute bottom-4 left-1/2 z-20 flex -translate-x-1/2 items-center gap-1.5 rounded-full border border-white/15 bg-slate-950/90 px-3 py-1.5 shadow-2xl backdrop-blur">
+                      {(
+                        [
+                          { id: "solid", label: "Finished" },
+                          { id: "translucent", label: "See-through" },
+                          { id: "wireframe", label: "Wireframe" },
+                        ] as const
+                      ).map((modeOpt) => (
+                        <button
+                          key={modeOpt.id}
+                          type="button"
+                          onClick={() => setRenderMode(modeOpt.id)}
+                          className={cn(
+                            "rounded-full px-2.5 py-1 text-xs font-medium transition cursor-pointer",
+                            renderMode === modeOpt.id
+                              ? "bg-orange-500 text-black font-semibold"
+                              : "text-slate-300 hover:text-white"
+                          )}
+                        >
+                          {modeOpt.label}
+                        </button>
+                      ))}
+                      <div className="mx-1 h-4 w-px bg-white/15" />
+                      <Button
+                        size="sm"
+                        variant="ghost"
+                        onClick={() => setStudioLens("workbench")}
+                        className="h-7 rounded-full px-2.5 text-xs text-cyan-300 hover:bg-white/10 hover:text-white cursor-pointer"
+                      >
+                        Edit in Workbench
+                      </Button>
+                    </div>
+                  )}
                 </div>
               )}
 
@@ -2912,6 +3027,23 @@ export function MicrobitLabStudio(): React.JSX.Element {
               )}
             </CardContent>
           </Card>
+
+          {studioLens === "paired_duo" && (
+            <div className="shrink-0 pt-2">
+              <PairedDuoStagePanel
+                project={project}
+                allProjects={projects}
+                onSwitchProject={(pid) => {
+                  const found = projects.find((p) => p.id === pid);
+                  if (found) {
+                    setProject(found);
+                    setCodeDraft(found.code);
+                  }
+                }}
+                onExportEnvelope={() => void handleExportEnvelopeV2()}
+              />
+            </div>
+          )}
 
           {/* BOTTOM DOCK (CAD / SIM / CODE / PACK WORKBENCH) */}
           {bottomWorkbenchDocked && (

@@ -260,9 +260,128 @@ export function buildPbrControllerBoard(
   const interactiveMeshes: THREE.Object3D[] = [];
   const mats = createStudioMaterials();
 
-  if (boardId === "rpi5_16gb") {
-    // 85.0 x 56.0 x 1.6 mm Raspberry Pi 5 PCB
-    const pcbTex = createModulePcbTexture("Raspberry Pi 5 16GB", "BCM2712 · RP1 · 40-PIN GPIO", "#0d4a25", "#22c55e");
+  if (boardId === "xiao_mg24_sense") {
+    // 21.0 x 17.8 x 1.6 mm Seeed Studio XIAO MG24 Sense PCB (thumb-sized matte-black)
+    const pcbTex = createModulePcbTexture("XIAO MG24", "EFR32MG24 · MATTER", "#0b0f17", "#22d3ee");
+    const pcbMat = new THREE.MeshPhysicalMaterial({
+      map: pcbTex,
+      roughness: 0.25,
+      metalness: 0.12,
+      clearcoat: 0.85,
+      clearcoatRoughness: 0.12,
+    });
+    const pcb = new THREE.Mesh(new RoundedBoxGeometry(2.1, 0.16, 1.78, 3, 0.04), pcbMat);
+    pcb.position.y = 0.08;
+    group.add(pcb);
+
+    // USB-C receptacle (brushed steel shell overhanging left edge)
+    const usbc = new THREE.Mesh(new RoundedBoxGeometry(0.74, 0.31, 0.89, 2, 0.06), mats.brushedSteel);
+    usbc.position.set(-0.78, 0.31, 0);
+    group.add(usbc);
+
+    // Silver RF Shield Can (EFR32MG24 SoC + Matter/BLE 5.3 antenna)
+    const rfCan = new THREE.Mesh(new RoundedBoxGeometry(0.92, 0.22, 1.05, 2, 0.03), mats.brushedSteel);
+    rfCan.position.set(0.28, 0.27, 0);
+    group.add(rfCan);
+
+    // LSM6DS3TR-C 6-Axis IMU IC + User Amber LED & Power Green LED
+    const imu = new THREE.Mesh(new RoundedBoxGeometry(0.28, 0.08, 0.24, 2, 0.02), mats.darkIcPlastic);
+    imu.position.set(-0.22, 0.2, 0.42);
+    const pwrLed = new THREE.Mesh(
+      new RoundedBoxGeometry(0.12, 0.06, 0.08, 1, 0.01),
+      new THREE.MeshStandardMaterial({ color: 0x22c55e, emissive: 0x16a34a, emissiveIntensity: 1.6 })
+    );
+    pwrLed.position.set(-0.28, 0.19, -0.45);
+    const usrLed = new THREE.Mesh(
+      new RoundedBoxGeometry(0.12, 0.06, 0.08, 1, 0.01),
+      new THREE.MeshStandardMaterial({ color: 0xf59e0b, emissive: 0xd97706, emissiveIntensity: 1.3 })
+    );
+    usrLed.position.set(-0.1, 0.19, -0.45);
+    group.add(imu, pwrLed, usrLed);
+
+    // 7+7 Castellated 2.54mm Gold Side Header Pins (D0-D10, 3V3, 5V, GND)
+    for (let i = 0; i < 7; i++) {
+      const px = -0.76 + i * 0.254;
+      for (const pz of [-0.82, 0.82]) {
+        const pad = new THREE.Mesh(new RoundedBoxGeometry(0.13, 0.19, 0.18, 2, 0.02), mats.enigGold);
+        pad.position.set(px, 0.1, pz);
+        const hdrPin = new THREE.Mesh(new THREE.CylinderGeometry(0.028, 0.028, 0.56, 8), mats.enigGold);
+        hdrPin.position.set(px, 0.34, pz * 0.92);
+        group.add(pad, hdrPin);
+      }
+    }
+
+    enableShadows(group);
+    return { group, ledMeshes, interactiveMeshes };
+  }
+
+  if (boardId === "rpi_zero2w") {
+    // 65.0 x 30.0 x 1.4 mm Raspberry Pi Zero 2 W PCB
+    const pcbTex = createModulePcbTexture("Raspberry Pi Zero 2 W", "RP3A0-AU · 40-PIN GPIO", "#0d4a25", "#4ade80");
+    const pcbMat = new THREE.MeshPhysicalMaterial({
+      map: pcbTex,
+      roughness: 0.24,
+      metalness: 0.08,
+      clearcoat: 0.9,
+      clearcoatRoughness: 0.12,
+    });
+    const pcb = new THREE.Mesh(new RoundedBoxGeometry(6.5, 0.14, 3.0, 3, 0.05), pcbMat);
+    pcb.position.y = 0.07;
+    group.add(pcb);
+
+    // RP3A0 SiP package + Wi-Fi metal shield
+    const sip = new THREE.Mesh(new RoundedBoxGeometry(1.4, 0.16, 1.4, 2, 0.03), mats.darkIcPlastic);
+    sip.position.set(-0.4, 0.22, 0.15);
+    const wifiCan = new THREE.Mesh(new RoundedBoxGeometry(1.1, 0.18, 0.85, 2, 0.03), mats.brushedSteel);
+    wifiCan.position.set(1.5, 0.23, 0.1);
+    const miniHdmi = new THREE.Mesh(new RoundedBoxGeometry(1.1, 0.32, 0.75, 2, 0.04), mats.brushedSteel);
+    miniHdmi.position.set(-2.0, 0.3, 1.05);
+    const microUsb1 = new THREE.Mesh(new RoundedBoxGeometry(0.75, 0.24, 0.55, 2, 0.03), mats.brushedSteel);
+    microUsb1.position.set(0.6, 0.26, 1.2);
+    const microUsb2 = new THREE.Mesh(new RoundedBoxGeometry(0.75, 0.24, 0.55, 2, 0.03), mats.brushedSteel);
+    microUsb2.position.set(2.1, 0.26, 1.2);
+    group.add(sip, wifiCan, miniHdmi, microUsb1, microUsb2);
+
+    // 40-pin GPIO header along back edge
+    const hdrBase = new THREE.Mesh(new RoundedBoxGeometry(5.1, 0.22, 0.52, 2, 0.03), mats.darkIcPlastic);
+    hdrBase.position.set(0, 0.25, -1.1);
+    group.add(hdrBase);
+    for (let i = 0; i < 20; i++) {
+      for (let row = 0; row < 2; row++) {
+        const pin = new THREE.Mesh(new THREE.CylinderGeometry(0.03, 0.03, 0.62, 8), mats.enigGold);
+        pin.position.set(-2.4 + i * 0.254, 0.48, -1.22 + row * 0.254);
+        group.add(pin);
+      }
+    }
+
+    for (const [hx, hz] of [[-2.9, -1.15], [2.9, -1.15], [-2.9, 1.15], [2.9, 1.15]]) {
+      const ring = new THREE.Mesh(new THREE.TorusGeometry(0.2, 0.045, 10, 20), mats.enigGold);
+      ring.rotation.x = Math.PI / 2;
+      ring.position.set(hx, 0.15, hz);
+      group.add(ring);
+    }
+
+    enableShadows(group);
+    return { group, ledMeshes, interactiveMeshes };
+  }
+
+  if (boardId === "rpi5_16gb" || boardId === "rpi4_8gb" || boardId === "universal_pi") {
+    // 85.0 x 56.0 x 1.6 mm Raspberry Pi 5 / 4B / Universal 40-Pin Pi SBC PCB
+    const title =
+      boardId === "rpi4_8gb"
+        ? "Raspberry Pi 4B 8GB"
+        : boardId === "universal_pi"
+          ? "Universal 40-Pin Pi"
+          : "Raspberry Pi 5 16GB";
+    const sub =
+      boardId === "rpi4_8gb"
+        ? "BCM2711 · 40-PIN GPIO"
+        : boardId === "universal_pi"
+          ? "LINUX SBC · 40-PIN GPIO"
+          : "BCM2712 · RP1 · 40-PIN GPIO";
+    const accent = boardId === "universal_pi" ? "#38bdf8" : "#22c55e";
+    const mask = boardId === "universal_pi" ? "#0f3460" : "#0d4a25";
+    const pcbTex = createModulePcbTexture(title, sub, mask, accent);
     const pcbMat = new THREE.MeshPhysicalMaterial({
       map: pcbTex,
       roughness: 0.24,

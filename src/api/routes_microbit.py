@@ -13,10 +13,15 @@ from fastapi import APIRouter, File, Form, HTTPException, Request, Response, Upl
 from pydantic import BaseModel, Field
 
 from src.microbit.bridge import (
+    build_xiao_platformio_zip,
     deploy_micropython_code,
+    deploy_ssh_python_project,
+    get_xiao_live_state,
+    probe_board_hardware,
     probe_microbit_hardware,
     read_microbit_live_sensors,
     resolve_microbit_host,
+    update_xiao_heartbeat,
 )
 from src.microbit import cad_kernel
 from src.microbit.cad_kernel import (
@@ -139,10 +144,24 @@ class CopilotChatRequest(BaseModel):
 
 
 class DeployCodeRequest(BaseModel):
-    """Deploy MicroPython code to the live micro:bit v2.2."""
+    """Deploy firmware/code to the active Hardware Basis target."""
 
     code: str = Field(..., min_length=1, max_length=20000)
+    board_id: str = Field(default="microbit_v2", max_length=32)
+    project_id: Optional[str] = Field(default=None, max_length=64)
+    project_name: str = Field(default="prototype", max_length=96)
     host_robot_id: Optional[str] = Field(default=None, max_length=64)
+    lease_id: Optional[str] = Field(default=None, max_length=64)
+
+
+class XiaoHeartbeatRequest(BaseModel):
+    """Heartbeat and serial telemetry payload posted by ``mac_xiao_bridge``."""
+
+    connected: bool = True
+    port: Optional[str] = None
+    serial_number: Optional[str] = None
+    line: Optional[str] = None
+    telemetry: Dict[str, Any] = Field(default_factory=dict)
 
 
 @router.get("/catalog")
@@ -868,29 +887,109 @@ async def validate_interface_connection(payload: ValidateConnectionRequest) -> D
 
 
 @router.get("/hardware/status")
-async def get_microbit_hardware_status(request: Request) -> Dict[str, Any]:
-    """Probe the connected Raspberry Pi 5 for the live BBC micro:bit v2.2."""
+async def get_microbit_hardware_status(
+    request: Request,
+    board_id: str = "microbit_v2",
+    host_robot_id: Optional[str] = None,
+) -> Dict[str, Any]:
+    """Probe target hardware readiness across micro:bit, XIAO MG24 Sense, Raspberry Pi, or PuppyPi."""
     robot_store = getattr(request.app.state, "robot_store", None)
     try:
-        ip, user, pw, host_name = resolve_microbit_host(robot_store)
-        res = await asyncio.to_thread(probe_microbit_hardware, ip, user, pw, host_name)
+        res = await asyncio.to_thread(probe_board_hardware, board_id, robot_store, host_robot_id)
         return {"ok": True, **res}
     except Exception as exc:
-        sys.stderr.write(f"[api.microbit.status] Warning: {exc}\n")
-        return {"ok": False, "connected": False, "error": str(exc)}
+        sys.stderr.write(f"[api.hardware.status] Warning: {exc}\n")
+        return {"ok": False, "connected": False, "board_id": board_id, "error": str(exc)}
 
 
 @router.post("/hardware/deploy")
 async def deploy_to_microbit(request: Request, payload: DeployCodeRequest) -> Dict[str, Any]:
-    """Upload and run MicroPython code live on the connected micro:bit v2.2."""
+    """Deploy board-specific firmware/code (micro:bit USB, Pi/PuppyPi SSH, or XIAO MG24 Arduino/Bridge)."""
+    bid = str(payload.board_id or "microbit_v2")
+    gate = getattr(request.app.state, "policy_gate", None)
+    runtime = getattr(request.app.state, "runtime", None)
+    estop_active = bool(getattr(runtime, "estop_active", False))
+    if gate is not None:
+        verdict = gate.evaluate(
+            f"hardware:deploy:{bid}",
+            "privileged_hw",
+            actor="hardware_lab_ui",
+            project_id=payload.project_id,
+            lease_id=payload.lease_id,
+            estop_active=estop_active,
+            args_summary=f"board={bid} project={payload.project_name}",
+        )
+        if verdict.get("decision") == "deny":
+            raise HTTPException(
+                status_code=423,
+                detail="; ".join(verdict.get("reasons") or ["Deploy blocked by PolicyGate."]),
+            )
+
+    if bid == "xiao_mg24_sense":
+        dl = f"/api/microbit/projects/{payload.project_id}/firmware/platformio.zip" if payload.project_id else None
+        live = get_xiao_live_state()
+        return {
+            "ok": True,
+            "board_id": bid,
+            "deploy_mode": "usb_arduino",
+            "host_name": live.get("port") or "MacBook USB (/dev/cu.usbmodem* · 2886:0062)",
+            "download_url": dl,
+            "webserial_baud": 115200,
+            "bridge_cmd": ".venv/bin/python -m src.bridge.mac_xiao_bridge",
+            "upload": "Arduino C++ (.ino) + PlatformIO firmware ready for XIAO MG24 Sense.",
+            "boot": "Flash via Arduino IDE / PlatformIO bundle or connect WebSerial @ 115200 baud.",
+        }
+
     robot_store = getattr(request.app.state, "robot_store", None)
     try:
         ip, user, pw, host_name = resolve_microbit_host(robot_store, payload.host_robot_id)
+        if bid in {"rpi5_16gb", "rpi4_8gb", "rpi_zero2w", "universal_pi", "puppypi_pro"}:
+            res = await asyncio.to_thread(
+                deploy_ssh_python_project,
+                ip,
+                user,
+                pw,
+                payload.project_name,
+                payload.code,
+                is_ros2=(bid == "puppypi_pro"),
+            )
+            return {"ok": bool(res.get("ok")), "board_id": bid, "host_name": host_name, **res}
+
         res = await asyncio.to_thread(deploy_micropython_code, ip, user, pw, payload.code)
-        return {"ok": bool(res.get("ok")), "host_name": host_name, **res}
+        return {"ok": bool(res.get("ok")), "board_id": bid, "host_name": host_name, **res}
     except Exception as exc:
-        sys.stderr.write(f"[api.microbit.deploy] Error: {exc}\n")
+        sys.stderr.write(f"[api.hardware.deploy] Error: {exc}\n")
         raise HTTPException(status_code=502, detail=str(exc)) from exc
+
+
+@router.get("/projects/{project_id}/firmware/platformio.zip")
+async def download_project_platformio_zip(request: Request, project_id: str) -> Response:
+    """Download ready-to-flash Arduino IDE + PlatformIO firmware archive for a project."""
+    store = _get_store(request)
+    proj = store.get_project(project_id)
+    if proj is None:
+        raise HTTPException(status_code=404, detail="Hardware project not found.")
+    zbytes, zname = await asyncio.to_thread(build_xiao_platformio_zip, proj)
+    return Response(
+        content=zbytes,
+        media_type="application/zip",
+        headers={
+            "Content-Disposition": f'attachment; filename="{zname}"',
+            "Access-Control-Expose-Headers": "Content-Disposition",
+        },
+    )
+
+
+@router.post("/hardware/xiao-heartbeat")
+async def post_xiao_bridge_heartbeat(payload: XiaoHeartbeatRequest) -> Dict[str, Any]:
+    """Receive live serial/USB heartbeat from host macOS ``mac_xiao_bridge``."""
+    return {"ok": True, **update_xiao_heartbeat(payload.model_dump())}
+
+
+@router.get("/hardware/xiao-live")
+async def get_xiao_bridge_live() -> Dict[str, Any]:
+    """Return latest live USB telemetry state for Seeed XIAO MG24 Sense."""
+    return {"ok": True, **get_xiao_live_state()}
 
 
 @router.get("/hardware/sensors")

@@ -17,8 +17,12 @@ _POWER_PIN_TYPES = frozenset({"power", "ground"})
 _POWER_PIN_IDS = frozenset({"3V", "3V3", "5V", "GND"})
 
 _I2C_PAIR_BY_BOARD: Dict[str, Dict[str, str]] = {
+    "xiao_mg24_sense": {"D4": "D5", "D5": "D4"},
     "microbit_v2": {"P19": "P20", "P20": "P19"},
     "rpi5_16gb": {"GPIO3": "GPIO2", "GPIO2": "GPIO3"},
+    "rpi4_8gb": {"GPIO3": "GPIO2", "GPIO2": "GPIO3"},
+    "rpi_zero2w": {"GPIO3": "GPIO2", "GPIO2": "GPIO3"},
+    "universal_pi": {"GPIO3": "GPIO2", "GPIO2": "GPIO3"},
     "puppypi_pro": {},
 }
 

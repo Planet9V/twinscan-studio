@@ -1,13 +1,13 @@
 ---
-title: "TwinScan Studio v2.5.0 Capabilities Guide"
-description: "Complete v2.5.0 engineering breakdown across all 5 Studio Modules, 22 submodules, MCAP telemetry, 3D SLAM/Room Studio, 2-layer Carrier PCB fabrication, and 28-tool PolicyGate AI."
+title: "TwinScan Studio v2.6.0 Capabilities Guide"
+description: "Complete v2.6.0 engineering breakdown across all 5 Studio Modules, 22 submodules, 7 Hardware Lab bases, XIAO MG24 USB/WebSerial deploy, MCAP telemetry, 3D SLAM/Room Studio, 2-layer Carrier PCB fabrication, and 28-tool PolicyGate AI."
 category: "Capabilities"
 audience: "Makers, Hardware Engineers, Robotics Operators, Architects"
 ---
 
-# TwinScan Studio v2.5.0 Capabilities Guide
+# TwinScan Studio v2.6.0 Capabilities Guide
 
-**TwinScan Studio v2.5.0** organizes `19` routes and `22` submodules into **5 Activatable Modules** (`src/api/routes_modules.py:15`, `frontend/src/config/studioModules.ts:45`). Each module solves a concrete engineering bottleneck—and stays cleanly out of your UI and polling loops until activated (`frontend/src/context/StudioModuleContext.tsx:233`).
+**TwinScan Studio v2.6.0** organizes `19` routes and `22` submodules into **5 Activatable Modules** (`src/api/routes_modules.py:15`, `frontend/src/config/studioModules.ts:45`). Each module solves a concrete engineering bottleneck—and stays cleanly out of your UI and polling loops until activated (`frontend/src/context/StudioModuleContext.tsx:233`).
 
 ## 5-Module Capability Matrix
 
@@ -100,7 +100,7 @@ flowchart LR
 
 ## Module 3: Hardware, EDA, CSG CAD & Carrier PCB Fab (`hardware_cad`)
 
-- **5-Stage Hardware & CAD Lab (`/microbit`):** `StudioStageRail` (`frontend/src/components/microbit/StudioStageRail.tsx:29`) guides you through **1. Concept & Parts**, **2. Wire & Verify**, **3. Simulate & Code**, **4. 3D CAD & Fit**, and **5. Print & Build Pack** across BBC micro:bit v2.2, Raspberry Pi 5, and PuppyPi Pro.
+- **5-Stage Hardware & CAD Lab (`/microbit`) Across 7 Hardware Bases:** `StudioStageRail` (`frontend/src/components/microbit/StudioStageRail.tsx:29`) guides you through **1. Concept & Parts**, **2. Wire & Verify**, **3. Simulate & Code**, **4. 3D CAD & Fit**, and **5. Print & Build Pack** across **Seeed Studio XIAO MG24 Sense** (`21×17.8 mm`, Arduino C++ / PlatformIO `.zip` / WebSerial + `src/bridge/mac_xiao_bridge.py`), **BBC micro:bit v2.2**, **Raspberry Pi 5**, **Raspberry Pi 4 Model B**, **PuppyPi Pro + LD19 LiDAR**, **Raspberry Pi Zero 2 W**, and **Universal 40-Pin Linux Pi SBC**—with multi-target deployment (`usb_arduino`, `usb_micropython`, `ssh_python`, `ssh_ros2`) guarded by `PolicyGate` and E-STOP.
 - **Real-Time Electrical Rule Check (ERC):** `evaluate_interface_connection` (`src/microbit/interface_rules.py:72`) validates pin voltage compatibility (`3.3 V` vs `5 V`), bus protocol matching (`I2C`, `PWM`, `UART`, `SPI`), and exclusive pin conflicts before code or CAD generation, returning `permit`, `warn`, or `deny` with pin alternatives.
 - **Watertight CSG CAD + Split-Lid `.STEP` / `.3MF` (`src/microbit/cad_kernel.py:1`):** Evaluates chronological `join`/`cut`/`intersect` feature trees with `manifold3d`, `trimesh`, and `build123d` ISO `.STEP` export (`src/api/routes_microbit.py:574`), including `1.6 mm` stepped tongue-and-groove Split-Lid base+lid export, M3 brass heat-set bosses, material shrinkage compensation, and `check_cad_collisions` / `auto_clear_cad_collisions` (`src/api/routes_microbit.py:724`, `src/api/routes_microbit.py:739`).
 - **2-Layer Carrier PCB, RS-274X Gerbers & KiCad Export (`pcb_fabrication`):** `generate_carrier_pcb_layout()` (`src/microbit/pcb_exporter.py:52`) places host header `J1`, module JST headers `J2..Jn`, and 4 corner M3 mounting holes aligned to the enclosure footprint, then runs an orthogonal Manhattan 2-layer router (`F.Cu` horizontal, `B.Cu` vertical, `0.6 mm` vias). `export_gerbers_zip()` (`src/microbit/pcb_exporter.py:443`) outputs JLCPCB-ready `.gtl`, `.gbl`, `.gts`, `.gbs`, `.gto`, `.gbo`, `.gko`, Excellon `.drl`, `bom_jlcpcb.csv`, and `cpl_jlcpcb.csv`; `export_kicad_pcb()` (`src/microbit/pcb_exporter.py:484`) outputs an editable KiCad 8/9 `.kicad_pcb` file—all previewed interactively in `PcbFabricationPanel` (`frontend/src/components/microbit/PcbFabricationPanel.tsx:22`).

@@ -1,19 +1,19 @@
 ---
-title: "Complete UI & API Site Tree (v2.5.0)"
-description: "Exhaustive v2.5.0 map of all 19 Next.js 16 routes, 5 Activatable Modules, 22 Submodules, 5 Presets, 20 FastAPI backend routers (247 OpenAPI paths), query tabs, slide-over drawers, and keyboard shortcuts."
+title: "Complete UI & API Site Tree (v2.6.0)"
+description: "Exhaustive v2.6.0 map of all 19 Next.js 16 routes, 7 Hardware Lab bases, 5 Activatable Modules, 22 Submodules, 5 Presets, 20 FastAPI backend routers, query tabs, slide-over drawers, and keyboard shortcuts."
 category: "Reference"
 audience: "All Users & Architects"
 ---
 
-# Complete UI & API Site Tree (v2.5.0)
+# Complete UI & API Site Tree (v2.6.0)
 
-This reference maps every screen, module, submodule, preset, URL `?tab=` / `?focus=` parameter, slide-over drawer, keyboard shortcut, and FastAPI router prefix in **TwinScan Studio v2.5.0** across `frontend/src/config/studioModules.ts:45`, `frontend/src/components/layout/EigeniaShell.tsx:62`, and `src/app/factory.py:319`.
+This reference maps every screen, module, submodule, preset, URL `?tab=` / `?focus=` parameter, slide-over drawer, keyboard shortcut, and FastAPI router prefix in **TwinScan Studio v2.6.0** across `frontend/src/config/studioModules.ts:45`, `frontend/src/components/layout/EigeniaShell.tsx:62`, and `src/app/factory.py:319`.
 
 ## 1. Visual Application Site Map (19 Routes Across 5 Modules)
 
 ```mermaid
 flowchart TB
-  Root["Eigenia TwinScan Studio v2.5.0 (:3000)<br>19 Next.js 16 Routes · 5 Modules · 22 Submodules"]
+  Root["Eigenia TwinScan Studio v2.6.0 (:3000)<br>19 Next.js 16 Routes · 7 Hardware Bases · 5 Modules · 22 Submodules"]
 
   Root --> M1["Module 1: robot_ops<br>(Robot Ops & Telemetry)"]
   Root --> M2["Module 2: spatial_twin<br>(3D Spatial Twin & SLAM)"]
@@ -167,7 +167,7 @@ Registered in `create_app()` (`src/app/factory.py:319-339`):
 | **15** | `/api/room-studio/*` | `src/api/routes_room_studio.py:35` | `/room-studio` |
 | **16** | `/api/slam/*` | `src/api/routes_slam.py:14` | `/slam` |
 | **17** | `/api/telemetry/*` | `src/api/routes_telemetry.py:11` | `/playback`, live Telemetry Recorder |
-| **18** | `/api/microbit/*` | `src/api/routes_microbit.py:62` | `/microbit` (CAD Studio, Carrier PCB Gerbers, KiCad, Deploy) |
+| **18** | `/api/microbit/*` (incl. `/projects/{id}/firmware/platformio.zip`, `/hardware/xiao-heartbeat`, `/hardware/xiao-live`) | `src/api/routes_microbit.py:62` | `/microbit` (7 Hardware Bases, CAD Studio, Carrier PCB Gerbers, KiCad, Multi-Target Deploy) |
 | **19** | `/api/studio/modules*` | `src/api/routes_modules.py:11` | `ModuleActivatorDrawer`, `StudioModuleContext` |
 | **20** | `/api/policy/*` | `src/api/routes_policy.py:19` | `StepUpApprovalModal`, `/microbit`, PolicyGate Audit & Hybrid RAG |
 

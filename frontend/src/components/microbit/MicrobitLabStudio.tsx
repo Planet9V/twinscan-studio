@@ -11,6 +11,7 @@ import {
   CheckCircle2,
   Code2,
   Cpu,
+  Download,
   GripVertical,
   HelpCircle,
   Loader2,
@@ -31,6 +32,7 @@ import {
   Terminal,
   Trash2,
   Undo2,
+  Usb,
   Volume2,
   VolumeX,
   Wand2,
@@ -83,6 +85,7 @@ import {
   getCadCollisions,
   getCadMaterialsCatalog,
   getCadPreviewGlbUrl,
+  getFirmwareBundleZipUrl,
   getMicrobitCatalog,
   getMicrobitHardwareStatus,
   getPrototypeSummary,
@@ -223,6 +226,9 @@ export function MicrobitLabStudio(): React.JSX.Element {
 
   const [newProjOpen, setNewProjOpen] = useState(false);
   const [newProjName, setNewProjName] = useState("Smart Desk Prototype");
+  const [newProjBoardId, setNewProjBoardId] = useState<BoardId>("xiao_mg24_sense");
+  const [serialMonitorOn, setSerialMonitorOn] = useState(false);
+  const serialPortRef = useRef<{ close?: () => Promise<void> } | null>(null);
   const [dragOverCanvas, setDragOverCanvas] = useState(false);
   const [infoAccId, setInfoAccId] = useState<string | null>(null);
 
@@ -289,6 +295,22 @@ export function MicrobitLabStudio(): React.JSX.Element {
   useEffect(() => {
     void hydrate();
   }, [hydrate]);
+
+  // Refresh board-specific hardware target status whenever the active board changes
+  useEffect(() => {
+    const bid: BoardId = project?.board_id || "microbit_v2";
+    let active = true;
+    void getMicrobitHardwareStatus(bid)
+      .then((hw) => {
+        if (active) setHwStatus(hw);
+      })
+      .catch(() => {
+        // keep prior status
+      });
+    return () => {
+      active = false;
+    };
+  }, [project?.board_id]);
 
   // Keep live Engineering BOM, Power Budget, Readiness Gates & Impact Alerts synced
   useEffect(() => {
@@ -913,13 +935,14 @@ export function MicrobitLabStudio(): React.JSX.Element {
 
   const handleGenerateCode = async () => {
     if (!project) return;
-    setBusy("Generating MicroPython for attached parts...");
+    const langLabel = catalog?.boards?.[project.board_id || "microbit_v2"]?.language || "Firmware";
+    setBusy(`Generating ${langLabel} for attached parts...`);
     setError(null);
     try {
       const res = await generateMicrobitCode(project.id);
       setProject(res.project);
       setCodeDraft(res.code);
-      setNotice("Generated MicroPython tailored to your attached 3D accessories!");
+      setNotice(`Generated ${langLabel} tailored to your attached 3D accessories!`);
     } catch (err) {
       setError(err instanceof Error ? err.message : "Code generation failed.");
     } finally {
@@ -927,18 +950,93 @@ export function MicrobitLabStudio(): React.JSX.Element {
     }
   };
 
+  const handleWebSerialConnect = async () => {
+    if (serialMonitorOn && serialPortRef.current?.close) {
+      try {
+        await serialPortRef.current.close();
+      } catch {
+        // ignore close race
+      }
+      serialPortRef.current = null;
+      setSerialMonitorOn(false);
+      setNotice("Disconnected USB WebSerial monitor.");
+      return;
+    }
+
+    const nav = navigator as Navigator & {
+      serial?: {
+        requestPort: (opts?: { filters?: Array<{ usbVendorId?: number; usbProductId?: number }> }) => Promise<{
+          open: (opts: { baudRate: number }) => Promise<void>;
+          close: () => Promise<void>;
+          readable?: ReadableStream<Uint8Array> | null;
+        }>;
+      };
+    };
+
+    if (!nav.serial) {
+      setError("WebSerial requires Chrome/Edge on desktop. You can also run the macOS USB bridge CLI.");
+      return;
+    }
+
+    try {
+      const port = await nav.serial.requestPort({
+        filters: [{ usbVendorId: 0x2886, usbProductId: 0x0062 }, { usbVendorId: 0x2886 }],
+      });
+      await port.open({ baudRate: 115200 });
+      serialPortRef.current = port;
+      setSerialMonitorOn(true);
+      setNotice("Connected to XIAO MG24 USB WebSerial @ 115200 baud!");
+      setConsoleLog("[WEBSERIAL] Connected @ 115200 baud. Streaming telemetry...\n");
+      const reader = port.readable?.getReader();
+      if (reader) {
+        const decoder = new TextDecoder();
+        void (async () => {
+          try {
+            while (true) {
+              const { value, done } = await reader.read();
+              if (done) break;
+              if (value) {
+                const chunk = decoder.decode(value, { stream: true });
+                setConsoleLog((prev) => (prev + chunk).slice(-4000));
+              }
+            }
+          } catch {
+            // port closed
+          } finally {
+            reader.releaseLock();
+            setSerialMonitorOn(false);
+          }
+        })();
+      }
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : "WebSerial connection cancelled.";
+      setError(msg);
+    }
+  };
+
   const handleDeploy = async () => {
     if (!project) return;
-    setBusy("Deploying main.py to live micro:bit v2.2 via Pi 5 (/dev/ttyACM0)...");
+    const bid: BoardId = project.board_id || "microbit_v2";
+    const bp = catalog?.boards?.[bid] || catalog?.board;
+    const targetName = bp?.short_name || bp?.name || bid;
+    setBusy(`Deploying ${bp?.language || "firmware"} for ${targetName}...`);
     setError(null);
     setNotice(null);
     try {
       await updateMicrobitProject(project.id, { code: codeDraft });
-      const res = await deployMicrobitCode(codeDraft);
+      const res = await deployMicrobitCode(codeDraft, {
+        board_id: bid,
+        project_id: project.id,
+        project_name: project.name,
+      });
       setConsoleLog(
-        `[DEPLOY OK on ${res.host_name || "Pi 5"}]\n${res.upload || ""}\n${res.boot || ""}`.trim()
+        `[DEPLOY OK · ${targetName} (${res.deploy_mode || "hw"}) on ${res.host_name || "target"}]\n${res.upload || ""}\n${res.boot || ""}${res.bridge_cmd ? `\nMac Bridge CLI: ${res.bridge_cmd}` : ""}`.trim()
       );
-      setNotice("Deployed & running live on your real BBC micro:bit v2.2!");
+      if (res.download_url && bid === "xiao_mg24_sense") {
+        setNotice(`Arduino/PlatformIO bundle ready for ${targetName}! Download ZIP or connect WebSerial.`);
+      } else {
+        setNotice(`Deployed & running live on ${targetName}!`);
+      }
     } catch (err) {
       const msg = err instanceof Error ? err.message : "Deploy failed.";
       setError(msg);
@@ -1036,6 +1134,17 @@ export function MicrobitLabStudio(): React.JSX.Element {
   );
   const readinessGates = prototypeSummary?.readiness?.gates || [];
   const passedGatesCount = readinessGates.filter((g) => g.status === "pass").length;
+  const boardOptions = Object.values(catalog.boards || {}).length
+    ? Object.values(catalog.boards || {})
+    : [catalog.board];
+  const deployButtonLabel =
+    activeBoardProfile.deploy_mode === "usb_arduino"
+      ? "Build / Flash XIAO USB"
+      : activeBoardProfile.deploy_mode === "ssh_ros2"
+        ? "Deploy ROS 2 to PuppyPi"
+        : activeBoardProfile.deploy_mode === "ssh_python"
+          ? `Deploy Python to ${activeBoardProfile.short_name || "Pi"}`
+          : "Deploy to Real micro:bit";
 
   return (
     <div className="space-y-3">
@@ -1051,18 +1160,13 @@ export function MicrobitLabStudio(): React.JSX.Element {
               </p>
             </div>
 
-            {/* Multi-Board Switcher */}
-            <div className="flex items-center rounded-md border border-white/10 bg-slate-900 p-0.5">
-              {(
-                [
-                  { id: "microbit_v2", label: "micro:bit v2.2" },
-                  { id: "rpi5_16gb", label: "Raspberry Pi 5" },
-                  { id: "puppypi_pro", label: "PuppyPi + LiDAR" },
-                ] as Array<{ id: BoardId; label: string }>
-              ).map((b) => (
+            {/* Dynamic 7-Board Basis Switcher */}
+            <div className="flex flex-wrap items-center gap-0.5 rounded-md border border-white/10 bg-slate-900 p-0.5">
+              {boardOptions.map((b) => (
                 <button
                   key={b.id}
                   type="button"
+                  title={`${b.name} (${b.mcu})`}
                   onClick={() => void handleSwitchBoard(b.id)}
                   className={cn(
                     "rounded px-2 py-1 text-[11px] font-medium transition-colors cursor-pointer",
@@ -1071,42 +1175,79 @@ export function MicrobitLabStudio(): React.JSX.Element {
                       : "text-slate-400 hover:text-slate-200"
                   )}
                 >
-                  {b.label}
+                  {b.short_name || b.name}
                 </button>
               ))}
             </div>
 
             <select
-              aria-label="Select micro:bit project"
+              aria-label="Select hardware project"
               value={project.id}
               onChange={(e) => {
                 const found = projects.find((p) => p.id === e.target.value);
                 if (found) {
                   setProject(found);
                   setCodeDraft(found.code);
+                  const firstPin = catalog.boards?.[found.board_id || "microbit_v2"]?.pins?.[0]?.id;
+                  if (firstPin) setSelectedPinId(firstPin);
                 }
               }}
               className="h-8 rounded-md border border-white/15 bg-slate-900 px-2 text-xs font-medium text-slate-100"
             >
-              {projects.map((p) => (
-                <option key={p.id} value={p.id}>
-                  {p.name}
-                </option>
-              ))}
+              {projects.map((p) => {
+                const bTag = catalog.boards?.[p.board_id || "microbit_v2"]?.short_name || p.board_id || "micro:bit";
+                return (
+                  <option key={p.id} value={p.id}>
+                    [{bTag}] {p.name}
+                  </option>
+                );
+              })}
             </select>
 
-            <Button size="sm" variant="outline" onClick={() => setNewProjOpen(true)} className="h-8 gap-1 text-xs cursor-pointer">
+            <Button
+              size="sm"
+              variant="outline"
+              onClick={() => {
+                setNewProjBoardId(activeBoardId);
+                setNewProjOpen(true);
+              }}
+              className="h-8 gap-1 text-xs cursor-pointer"
+            >
               <Plus className="h-3.5 w-3.5" /> New
             </Button>
 
             <Badge variant={hwStatus?.connected ? "sky" : "neutral"} className="text-[10px]">
               {hwStatus?.connected
-                ? `LIVE on ${hwStatus.host_name || "Pi 5"} (${hwStatus.serial_port})`
-                : "USB Standby"}
+                ? `LIVE on ${hwStatus.host_name || "Target"}${hwStatus.serial_port ? ` (${hwStatus.serial_port})` : ""}`
+                : activeBoardProfile.deploy_mode === "usb_arduino"
+                  ? "Mac USB Ready (.ino)"
+                  : "USB / SSH Standby"}
             </Badge>
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
+            {activeBoardId === "xiao_mg24_sense" && (
+              <>
+                <Button
+                  size="sm"
+                  variant={serialMonitorOn ? "default" : "outline"}
+                  onClick={() => void handleWebSerialConnect()}
+                  className={cn("h-8 gap-1.5 text-xs cursor-pointer", serialMonitorOn && "bg-sky-600 text-white")}
+                >
+                  <Usb className="h-3.5 w-3.5" />
+                  {serialMonitorOn ? "Serial Live" : "WebSerial"}
+                </Button>
+                <a
+                  href={getFirmwareBundleZipUrl(project.id)}
+                  download
+                  className="inline-flex h-8 items-center gap-1.5 rounded-md border border-cyan-500/40 bg-slate-900 px-2.5 text-xs font-medium text-cyan-200 hover:bg-slate-800"
+                >
+                  <Download className="h-3.5 w-3.5" />
+                  PlatformIO .zip
+                </a>
+              </>
+            )}
+
             <Button
               size="sm"
               variant={liveTilt ? "default" : "outline"}
@@ -1135,7 +1276,7 @@ export function MicrobitLabStudio(): React.JSX.Element {
               className="h-8 gap-1.5 bg-emerald-600 text-xs text-white hover:bg-emerald-500 cursor-pointer"
             >
               {busy ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Play className="h-3.5 w-3.5" />}
-              Deploy to Real micro:bit
+              {deployButtonLabel}
             </Button>
           </div>
         </CardContent>
@@ -2228,7 +2369,7 @@ export function MicrobitLabStudio(): React.JSX.Element {
                     onClick={async () => {
                       const res = await updateMicrobitProject(project.id, { code: codeDraft });
                       setProject(res.project);
-                      setNotice("Saved MicroPython code.");
+                      setNotice(`Saved ${activeBoardProfile.language} code.`);
                     }}
                     className="h-7 gap-1 text-[11px] cursor-pointer"
                   >
@@ -2246,7 +2387,7 @@ export function MicrobitLabStudio(): React.JSX.Element {
 
                 <div className="rounded-xl border border-white/10 bg-black/80 p-2.5">
                   <div className="mb-1 text-[10px] font-semibold uppercase tracking-wider text-slate-400">
-                    Hardware Console (/dev/ttyACM0)
+                    Hardware Console ({hwStatus?.serial_port || (activeBoardId === "xiao_mg24_sense" ? "/dev/cu.usbmodem* · 115200" : activeBoardProfile.deploy_mode || "/dev/ttyACM0")})
                   </div>
                   <pre className="max-h-24 overflow-y-auto whitespace-pre-wrap font-mono text-[10px] text-slate-300">
                     {consoleLog}
@@ -2271,19 +2412,71 @@ export function MicrobitLabStudio(): React.JSX.Element {
         }
       />
 
-      {/* New Project Modal */}
+      {/* New Hardware Basis Project Modal */}
       {newProjOpen && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 p-4 backdrop-blur-sm">
-          <div className="w-full max-w-md space-y-4 rounded-2xl border border-white/15 bg-slate-950 p-5 text-slate-100 shadow-2xl">
-            <h3 className="flex items-center gap-2 text-sm font-semibold">
-              <Sparkles className="h-4 w-4 text-amber-400" /> New micro:bit v2.2 Prototype Project
-            </h3>
-            <Input
-              value={newProjName}
-              onChange={(e) => setNewProjName(e.target.value)}
-              placeholder="Project name"
-              className="h-9 bg-slate-900 text-xs"
-            />
+          <div className="w-full max-w-2xl space-y-4 rounded-2xl border border-white/15 bg-slate-950 p-5 text-slate-100 shadow-2xl">
+            <div className="flex items-center justify-between">
+              <h3 className="flex items-center gap-2 text-sm font-semibold">
+                <Sparkles className="h-4 w-4 text-amber-400" /> New Hardware Lab Prototype Project
+              </h3>
+              <span className="text-[11px] text-slate-400">Choose your hardware starting basis</span>
+            </div>
+
+            <div className="space-y-1">
+              <label className="text-[11px] font-medium text-slate-300">Project Name</label>
+              <Input
+                value={newProjName}
+                onChange={(e) => setNewProjName(e.target.value)}
+                placeholder="Project name"
+                className="h-9 bg-slate-900 text-xs"
+              />
+            </div>
+
+            <div className="space-y-1.5">
+              <label className="text-[11px] font-medium text-slate-300">
+                Hardware Starting Basis ({boardOptions.length} Profiles)
+              </label>
+              <div className="grid max-h-72 grid-cols-1 gap-2 overflow-y-auto pr-1 sm:grid-cols-2">
+                {boardOptions.map((b) => {
+                  const selected = newProjBoardId === b.id;
+                  const dims = b.dimensions_mm ? `${b.dimensions_mm[0]}×${b.dimensions_mm[1]} mm` : "";
+                  return (
+                    <button
+                      key={b.id}
+                      type="button"
+                      onClick={() => setNewProjBoardId(b.id)}
+                      className={cn(
+                        "flex flex-col gap-1 rounded-xl border p-3 text-left transition-all cursor-pointer",
+                        selected
+                          ? "border-cyan-400 bg-cyan-950/50 ring-1 ring-cyan-400/60"
+                          : "border-white/10 bg-slate-900/70 hover:border-white/25"
+                      )}
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-xs font-semibold text-white">{b.name}</span>
+                        {b.category && (
+                          <Badge variant={selected ? "sky" : "neutral"} className="text-[9px]">
+                            {b.category}
+                          </Badge>
+                        )}
+                      </div>
+                      <p className="text-[10px] text-slate-400">{b.mcu}</p>
+                      <div className="flex flex-wrap items-center gap-1.5 pt-0.5 text-[10px] text-slate-300">
+                        <span className="rounded bg-slate-800 px-1.5 py-0.5 text-cyan-300">{b.language}</span>
+                        {dims && <span className="rounded bg-slate-800 px-1.5 py-0.5">{dims}</span>}
+                        {b.wireless?.[0] && (
+                          <span className="rounded bg-slate-800 px-1.5 py-0.5 text-emerald-300">
+                            {b.wireless.slice(0, 2).join(" / ")}
+                          </span>
+                        )}
+                      </div>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
             <div className="flex justify-end gap-2">
               <Button variant="ghost" size="sm" onClick={() => setNewProjOpen(false)} className="cursor-pointer">
                 Cancel
@@ -2291,9 +2484,15 @@ export function MicrobitLabStudio(): React.JSX.Element {
               <Button
                 size="sm"
                 onClick={async () => {
-                  const res = await createMicrobitProject({ name: newProjName });
+                  const res = await createMicrobitProject({
+                    name: newProjName.trim() || "Hardware Prototype",
+                    board_id: newProjBoardId,
+                  });
                   setNewProjOpen(false);
+                  const firstPin = catalog.boards?.[newProjBoardId]?.pins?.[0]?.id;
+                  if (firstPin) setSelectedPinId(firstPin);
                   await hydrate(res.project.id);
+                  setNotice(`Created '${res.project.name}' on ${catalog.boards?.[newProjBoardId]?.short_name || newProjBoardId}!`);
                 }}
                 className="bg-cyan-600 text-white hover:bg-cyan-500 cursor-pointer"
               >

@@ -1037,7 +1037,7 @@ export function OnboardingWizard({ onOpenWikiPage }: OnboardingWizardProps): Rea
                   First-User Quickstart Launchpad
                 </div>
                 <span className="font-mono text-[10px] text-eigenia-muted">
-                  Direct shortcuts to core v2.5.0 workspaces
+                  Direct shortcuts to core v2.6.0 workspaces
                 </span>
               </div>
               <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2 lg:grid-cols-5">

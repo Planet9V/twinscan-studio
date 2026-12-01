@@ -1,6 +1,6 @@
 ---
 title: "Introduction & First-Time User Step-Through"
-description: "Complete v2.5.0 first-time user introduction to TwinScan Studio: zero-cloud local stack, 5 activatable modules + 5 presets, and two First 15 Minutes launch paths."
+description: "Complete v2.6.0 first-time user introduction to TwinScan Studio: zero-cloud local stack, 5 activatable modules + 5 presets, 7 hardware basis profiles, and First 15 Minutes launch paths."
 category: "Getting Started"
 audience: "First-Time Users, Makers, Robotics Operators, STEM Labs"
 ---
@@ -11,11 +11,11 @@ audience: "First-Time Users, Makers, Robotics Operators, STEM Labs"
 
 Most robotics and hardware workflows force you to juggle five disconnected tools: RViz for LiDAR, SSH terminals for ROS 2, a cloud SaaS for telemetry playback, KiCad for wiring, and Fusion 360 for enclosures—while paying per-seat fees or sending hardware IP to external clouds.
 
-**TwinScan Studio v2.5.0** unifies both worlds in one self-hosted Docker Compose stack (`docker-compose.yml:1`, `src/app/factory.py:179`) running locally on your Mac, Linux, or Windows WSL2 workstation with **zero mandatory cloud accounts** and **zero RTX GPU requirement**:
+**TwinScan Studio v2.6.0** unifies both worlds in one self-hosted Docker Compose stack (`docker-compose.yml:1`, `src/app/factory.py:179`) running locally on your Mac, Linux, or Windows WSL2 workstation with **zero mandatory cloud accounts** and **zero RTX GPU requirement**:
 
 - **Live Robotics & Telemetry:** Drive a physical **Hiwonder PuppyPi Pro** (or built-in simulator), record synchronized LiDAR/pose/event frames, and export Foxglove-compatible `.mcap` files (`src/api/routes_telemetry.py:102`, `src/telemetry/mcap_writer.py:67`).
 - **Metric 3D Spatial Twins:** Reconstruct real rooms at `2.16 cm` RMSE (`5.0–6.9 Hz` live LD19 LiDAR + Depth Anything V2), run ROS 2 SLAM, or triangulate multi-camera Overwatch targets (`src/lidar/scene_reconstructor.py:1043`, `src/api/routes_overwatch.py:24`).
-- **Zero-Hardware Electronics, CAD & 2-Layer PCB Fab:** Wire Raspberry Pi 5, micro:bit v2.2, or PuppyPi circuits with real-time `PERMIT`/`WARN`/`DENY` electrical rules (`src/microbit/interface_rules.py:72`), build watertight `manifold3d`/`build123d` Split-Lid `.STEP`/`.3MF` enclosures (`src/microbit/cad_kernel.py:1`), and export JLCPCB-ready 2-layer RS-274X Gerbers + `.kicad_pcb` (`src/microbit/pcb_exporter.py:443`).
+- **Zero-Hardware Electronics, CAD & 2-Layer PCB Fab (7 Hardware Bases):** Build and save independent projects around **Seeed Studio XIAO MG24 Sense** (Arduino C++ / PlatformIO / WebSerial), **BBC micro:bit v2.2**, **Raspberry Pi 5**, **Raspberry Pi 4 Model B**, **PuppyPi Pro + LD19 LiDAR**, **Raspberry Pi Zero 2 W**, or **Universal 40-Pin Linux Pi**—attaching Hiwonder or custom parts with real-time `PERMIT`/`WARN`/`DENY` electrical rules (`src/microbit/interface_rules.py:72`), watertight `manifold3d`/`build123d` Split-Lid `.STEP`/`.3MF` enclosures (`src/microbit/cad_kernel.py:1`), and JLCPCB-ready 2-layer RS-274X Gerbers + `.kicad_pcb` (`src/microbit/pcb_exporter.py:443`).
 - **Policy-Gated AI Copilot:** Use 28 unified tools (`12` Hardware/CAD + `16` Robot MCP) guarded by `PolicyGate` risk tiers, `<untrusted_*>` prompt-injection delimiters, Just-In-Time (JIT) approval leases, and a SHA-256 hash-chained audit ledger (`src/ai/tool_registry.py:76`, `src/security/policy_gate.py:31`).
 
 ---
@@ -136,9 +136,9 @@ sequenceDiagram
 
 ---
 
-## Hardware Ecosystem: The 6 Universal Profiles
+## Hardware Ecosystem: Device Envelopes & 7 Lab Hardware Bases
 
-When you connect real hardware, TwinScan models your bench through **6 canonical hardware profiles** in `DEVICE_PROFILES` (`src/devices/envelope.py:52`), anchored on our live **Hiwonder PuppyPi Pro** reference rig (`2.16 cm` 3D room fusion RMSE, `5.0–6.9 Hz` live LD19 stream, `8.30 V` full 2S LiPo / `7.10 V` RTH):
+When you connect real hardware, TwinScan models bench devices through `DEVICE_PROFILES` (`src/devices/envelope.py:52`) and the **7 Hardware Basis Profiles** in `BOARD_PROFILES` (`src/microbit/catalog.py:73`)—including direct USB telemetry & `.ino` / PlatformIO export for **Seeed Studio XIAO MG24 Sense** (`VID 0x2886 / PID 0x0062`) via WebSerial or `src/bridge/mac_xiao_bridge.py`—anchored on our live **Hiwonder PuppyPi Pro** reference rig (`2.16 cm` 3D room fusion RMSE, `5.0–6.9 Hz` live LD19 stream, `8.30 V` full 2S LiPo / `7.10 V` RTH):
 
 | `profile_id` | Display Name | Rail / Max GPIO | Power Budget | Dimensions (mm) | Source Line |
 | --- | --- | --- | --- | --- | --- |

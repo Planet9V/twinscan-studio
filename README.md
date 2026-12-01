@@ -4,14 +4,14 @@
 
 **One local Docker workspace to drive real robots, scan rooms into exportable 3D models, and prototype Raspberry Pi hardware without cloud lock-in.**
 
-[![Version 2.5.0](https://img.shields.io/badge/version-2.5.0-E05A10?style=flat-square)](CHANGELOG.md)
+[![Version 2.6.0](https://img.shields.io/badge/version-2.6.0-E05A10?style=flat-square)](CHANGELOG.md)
 [![Python 3.13](https://img.shields.io/badge/Python-3.13-3776AB?style=flat-square&logo=python&logoColor=white)](requirements.txt)
 [![Next.js 16](https://img.shields.io/badge/Next.js-16.4-000000?style=flat-square&logo=nextdotjs&logoColor=white)](frontend/package.json)
 [![ROS 2 Humble](https://img.shields.io/badge/ROS%202-Humble%20%2B%20Noetic-E05A10?style=flat-square&logo=ros&logoColor=white)](src/robot/ros_profiles.py)
 [![Three.js & Babylon.js](https://img.shields.io/badge/3D%20Engines-Three.js%20%2B%20Babylon.js-38BDF8?style=flat-square)](frontend/src/components/twin3d)
 [![PostgreSQL 18 + pgvector](https://img.shields.io/badge/PostgreSQL-18%20%2B%20pgvector-336791?style=flat-square&logo=postgresql&logoColor=white)](docker-compose.yml)
 [![Neo4j 5](https://img.shields.io/badge/Neo4j-5%20Graph-008CC1?style=flat-square&logo=neo4j&logoColor=white)](src/graph/neo4j_store.py)
-[![Tests](https://img.shields.io/badge/pytest-272%20%2B%2030%20eval%20passing-10B981?style=flat-square)](tests)
+[![Tests](https://img.shields.io/badge/pytest-277%20%2B%2030%20eval%20passing-10B981?style=flat-square)](tests)
 [![License: Apache 2.0](https://img.shields.io/badge/License-Apache%202.0-blue?style=flat-square)](LICENSE)
 
 [Quick Start](#quick-start-3-commands) · [Live Screenshots](#inside-the-studio) · [Flagship PuppyPi Pro Example](#flagship-example-hiwonder-puppypi-pro) · [Architecture](#system-architecture) · [Full Wiki (`docs/wiki/`)](docs/wiki/README.md) · [Early Bird Founders](#early-bird-maker-founders-50-spots)
@@ -45,9 +45,17 @@ Every capability below was built and tested against a real **Hiwonder PuppyPi Pr
 | **Live LD19 LiDAR Rate** | `5.0–6.9 Hz`, single-instance deduplicated (`0` timeouts) | `src/robot/ssh_manager.py` |
 | **Battery & RTH Telemetry** | Live 2S LiPo voltage (`8.30 V` / `95%`), auto-RTH at `7.10 V` | `src/robot/explorer_engine.py` |
 | **Cloud Dependency** | `0` required cloud accounts for video, voice, or LiDAR | `src/devices/local_camera_bridge.py` |
-| **Automated Verification** | `272` unit/API + `30` AI/security eval tests (`0` failures), `19` Next.js 16 routes | `tests/` + `frontend/` |
+| **Automated Verification** | `277` unit/API + `30` AI/security eval tests (`0` failures), `19` Next.js 16 routes | `tests/` + `frontend/` |
 
 ---
+
+## What's New in `v2.6.0`
+
+- **7 Hardware Lab Starting Bases (`/microbit`):**
+  - Build and save independent projects around **Seeed Studio XIAO MG24 Sense** (`VID 0x2886 / PID 0x0062`, `21×17.8 mm` EFR32MG24, Arduino C++ / Matter / BLE 5.3), **BBC micro:bit v2.2**, **Raspberry Pi 5 (16 GB)**, **Raspberry Pi 4 Model B (8 GB)**, **PuppyPi Pro + LD19 LiDAR**, **Raspberry Pi Zero 2 W**, and **Universal 40-Pin Linux Pi SBC**.
+  - Interactive `+ New` Hardware Basis Picker, `[board]` tags in project selector, board-accurate 1:1 mm Three.js PBR meshes, automatic pin-mapping across all Hiwonder & custom accessories, ERC (`D4`/`D5` I2C, `D10` PWM), Arduino `.ino` + PlatformIO `.zip` generation, and 2-layer RS-274X Carrier PCB export (`DRC: PASS`).
+- **Multi-Target Hardware Deploy & Mac USB Bridge (`src/bridge/mac_xiao_bridge.py`):**
+  - Routes `POST /api/microbit/hardware/deploy` (protected by `PolicyGate` & E-STOP) to `usb_arduino` (PlatformIO `.zip` + WebSerial @ 115200 baud), `usb_micropython`, `ssh_python`, or `ssh_ros2`, with live macOS XIAO MG24 USB heartbeat streaming (`/api/microbit/hardware/{xiao-heartbeat,xiao-live}`).
 
 ## What's New in `v2.5.0`
 

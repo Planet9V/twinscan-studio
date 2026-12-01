@@ -8,15 +8,32 @@ fleet SSH credentials (with 3x retry and ``sys.stderr`` error logging).
 
 from __future__ import annotations
 
+import base64
+import io
 import json
 import os
 import pty
 import select
 import sys
 import time
+import zipfile
 from typing import Any, Dict, Optional, Tuple
 
+from src.microbit.catalog import BOARD_PROFILES
+
 MAX_BRIDGE_RETRIES = 3
+
+# Latest telemetry heartbeat pushed by src/bridge/mac_xiao_bridge.py (host macOS USB bridge)
+_XIAO_LIVE_STATE: Dict[str, Any] = {
+    "connected": False,
+    "port": None,
+    "vid": "0x2886",
+    "pid": "0x0062",
+    "serial_number": None,
+    "last_seen_ts": 0.0,
+    "recent_lines": [],
+    "telemetry": {},
+}
 
 
 def resolve_microbit_host(robot_store: Any, host_robot_id: Optional[str] = None) -> Tuple[str, str, str, str]:
@@ -188,3 +205,139 @@ PYEOF'''
             data = json.loads(line.split("MB_SENS:", 1)[1].strip())
             return {"ok": True, "sensors": data}
     raise RuntimeError("Could not read live sensors from micro:bit v2.2 on /dev/ttyACM0.")
+
+
+def update_xiao_heartbeat(payload: Dict[str, Any]) -> Dict[str, Any]:
+    """Update cached live state from the macOS XIAO MG24 USB serial bridge."""
+    _XIAO_LIVE_STATE["connected"] = bool(payload.get("connected", True))
+    if payload.get("port"):
+        _XIAO_LIVE_STATE["port"] = str(payload["port"])
+    if payload.get("serial_number"):
+        _XIAO_LIVE_STATE["serial_number"] = str(payload["serial_number"])
+    _XIAO_LIVE_STATE["last_seen_ts"] = time.time()
+    line = str(payload.get("line") or "").strip()
+    if line:
+        hist = list(_XIAO_LIVE_STATE.get("recent_lines") or [])
+        hist.append(line)
+        _XIAO_LIVE_STATE["recent_lines"] = hist[-25:]
+    if isinstance(payload.get("telemetry"), dict):
+        _XIAO_LIVE_STATE["telemetry"] = dict(payload["telemetry"])
+    return get_xiao_live_state()
+
+
+def get_xiao_live_state() -> Dict[str, Any]:
+    """Return current live status of Seeed Studio XIAO MG24 Sense via host bridge."""
+    age = time.time() - float(_XIAO_LIVE_STATE.get("last_seen_ts") or 0.0)
+    fresh = bool(_XIAO_LIVE_STATE.get("connected")) and age <= 12.0
+    return {
+        **_XIAO_LIVE_STATE,
+        "connected": fresh,
+        "age_s": round(age, 1) if _XIAO_LIVE_STATE.get("last_seen_ts") else None,
+    }
+
+
+def deploy_ssh_python_project(
+    ip: str,
+    user: str,
+    password: str,
+    project_name: str,
+    code: str,
+    *,
+    is_ros2: bool = False,
+) -> Dict[str, Any]:
+    """Upload Python 3 or ROS 2 Humble node code over SSH and verify syntax via ``py_compile``."""
+    slug = "".join(c if c.isalnum() or c in "-_" else "_" for c in str(project_name or "prototype"))[:40] or "prototype"
+    fname = "ros2_node.py" if is_ros2 else "app.py"
+    remote_dir = f"~/twinscan_projects/{slug}"
+    remote_path = f"{remote_dir}/{fname}"
+    b64 = base64.b64encode(code.encode("utf-8")).decode("ascii")
+    cmd = (
+        f"mkdir -p {remote_dir} && "
+        f"echo '{b64}' | base64 -d > {remote_path} && "
+        f"python3 -m py_compile {remote_path} && "
+        f"echo \"SSH_DEPLOY_OK:{remote_path}\""
+    )
+    out = _ssh_exec(ip, user, password, cmd, timeout_s=15.0)
+    ok = "SSH_DEPLOY_OK:" in out
+    if not ok:
+        raise RuntimeError(f"SSH deployment verification failed on {ip}: {out.strip()[-240:]}")
+    return {
+        "ok": True,
+        "host_ip": ip,
+        "remote_path": remote_path,
+        "syntax_ok": True,
+        "upload": f"Uploaded & syntax-verified {remote_path}",
+        "boot": out.strip()[-240:],
+    }
+
+
+def probe_board_hardware(
+    board_id: str,
+    robot_store: Any,
+    host_robot_id: Optional[str] = None,
+) -> Dict[str, Any]:
+    """Probe readiness for the active Hardware Basis (micro:bit, Pi 4/5/Zero/Universal, PuppyPi, or XIAO MG24)."""
+    bid = str(board_id or "microbit_v2")
+    profile = BOARD_PROFILES.get(bid) or BOARD_PROFILES["microbit_v2"]
+    deploy_mode = str(profile.get("deploy_mode") or "usb_micropython")
+
+    if bid == "xiao_mg24_sense":
+        live = get_xiao_live_state()
+        return {
+            "board_id": bid,
+            "deploy_mode": deploy_mode,
+            "connected": bool(live.get("connected")),
+            "host_name": "MacBook USB Bridge" if live.get("connected") else "Local USB / WebSerial",
+            "serial_port": live.get("port") or "/dev/cu.usbmodem* (2886:0062)",
+            "usb_ids": profile.get("usb_ids"),
+            "webserial_supported": True,
+            "bridge_cmd": ".venv/bin/python -m src.bridge.mac_xiao_bridge",
+            "live": live,
+        }
+
+    ip, user, pw, host_name = resolve_microbit_host(robot_store, host_robot_id)
+    if bid == "microbit_v2":
+        res = probe_microbit_hardware(ip, user, pw, host_name)
+        return {**res, "board_id": bid, "deploy_mode": deploy_mode}
+
+    # Pi 5 / Pi 4 / Pi Zero 2 W / Universal Pi / PuppyPi Pro (SSH fleet targets)
+    return {
+        "board_id": bid,
+        "deploy_mode": deploy_mode,
+        "connected": bool(ip),
+        "usb_detected": False,
+        "serial_port": f"ssh://{user}@{ip}",
+        "host_ip": ip,
+        "host_name": host_name,
+    }
+
+
+def build_xiao_platformio_zip(project: Dict[str, Any]) -> Tuple[bytes, str]:
+    """Build a ready-to-flash Arduino IDE + PlatformIO firmware archive for Seeed XIAO MG24 Sense."""
+    raw_name = str(project.get("name") or "xiao_mg24_prototype")
+    slug = "".join(c if c.isalnum() or c in "-_" else "_" for c in raw_name)[:40].strip("_") or "xiao_mg24_prototype"
+    code = str(project.get("code") or "// XIAO MG24 Sense Firmware\n")
+
+    platformio_ini = (
+        "; Eigenia TwinScan Studio — PlatformIO Config for Seeed Studio XIAO MG24 Sense\n"
+        "[env:seeed_xiao_mg24_sense]\n"
+        "platform = https://github.com/Seeed-Studio/platform-siliconlabs.git\n"
+        "board = seeed_xiao_mg24_sense\n"
+        "framework = arduino\n"
+        "monitor_speed = 115200\n"
+    )
+    instructions = (
+        f"# Flashing {raw_name} to Seeed Studio XIAO MG24 Sense\n\n"
+        "- **USB VID/PID:** `0x2886:0x0062` (`/dev/cu.usbmodem*` on macOS)\n"
+        "- **Option 1 (Arduino IDE):** Open `{slug}/{slug}.ino`, select **Seeed Studio XIAO MG24 Sense**, pick the USB serial port, and click Upload.\n"
+        "- **Option 2 (PlatformIO CLI):** Run `pio run -t upload` in this extracted folder.\n"
+        "- **Option 3 (TwinScan macOS Live Bridge):** Run `.venv/bin/python -m src.bridge.mac_xiao_bridge` to stream USB serial & IMU/Mic telemetry into `/microbit`.\n"
+    ).format(slug=slug)
+
+    zbuf = io.BytesIO()
+    with zipfile.ZipFile(zbuf, "w", compression=zipfile.ZIP_DEFLATED) as zf:
+        zf.writestr("platformio.ini", platformio_ini)
+        zf.writestr("src/main.cpp", code)
+        zf.writestr(f"{slug}/{slug}.ino", code)
+        zf.writestr("FLASH_INSTRUCTIONS.md", instructions)
+    return zbuf.getvalue(), f"{slug}_xiao_mg24_firmware.zip"

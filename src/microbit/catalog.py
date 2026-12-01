@@ -54,14 +54,49 @@ PUPPYPI_PRO_PINS: List[Dict[str, Any]] = [
     {"id": "GND", "label": "GND (Common)", "pad_type": "ground", "x_mm": 18.0, "capabilities": ["Common Ground (0V)"], "voltage": "0V", "max_ma": 2000, "notes": "Common ground."},
 ]
 
+XIAO_MG24_PINS: List[Dict[str, Any]] = [
+    {"id": "D0", "label": "D0 / A0 (PA04)", "pad_type": "pwm", "x_mm": -7.5, "capabilities": ["Digital I/O", "12-bit ADC", "PWM"], "voltage": "3.3V", "max_ma": 20, "notes": "Left Header Pin 1 — analog sensor input or PWM actuator output."},
+    {"id": "D1", "label": "D1 / A1 (PA05)", "pad_type": "gpio", "x_mm": -5.5, "capabilities": ["Digital I/O", "12-bit ADC", "PWM"], "voltage": "3.3V", "max_ma": 20, "notes": "Left Header Pin 2 — Touch Sensor, PIR, or TM1640 CLK."},
+    {"id": "D2", "label": "D2 / A2 (PA06)", "pad_type": "gpio", "x_mm": -3.5, "capabilities": ["Digital I/O", "12-bit ADC", "PWM"], "voltage": "3.3V", "max_ma": 20, "notes": "Left Header Pin 3 — general Digital I/O or TM1640 DIO."},
+    {"id": "D3", "label": "D3 / A3 (PA07)", "pad_type": "pwm", "x_mm": -1.5, "capabilities": ["Digital I/O", "12-bit ADC", "PWM", "NeoPixel"], "voltage": "3.3V", "max_ma": 20, "notes": "Left Header Pin 4 — ideal for WS2812B NeoPixels or Servo PWM."},
+    {"id": "D4", "label": "D4 / SDA (PC01)", "pad_type": "i2c", "x_mm": 0.5, "capabilities": ["I2C Data (SDA)", "Digital I/O"], "voltage": "3.3V", "max_ma": 20, "notes": "Hardware I2C SDA (AHT10 0x38, SSD1306 OLED 0x3C, Glowing Ultrasonic 0x77)."},
+    {"id": "D5", "label": "D5 / SCL (PC00)", "pad_type": "i2c", "x_mm": 2.5, "capabilities": ["I2C Clock (SCL)", "Digital I/O"], "voltage": "3.3V", "max_ma": 20, "notes": "Hardware I2C SCL — pair with D4 SDA."},
+    {"id": "D6", "label": "D6 / TX (PA08)", "pad_type": "uart", "x_mm": 4.2, "capabilities": ["UART TX", "Digital I/O"], "voltage": "3.3V", "max_ma": 20, "notes": "Hardware UART TX for serial telemetry or WonderEcho Serial bridge."},
+    {"id": "D7", "label": "D7 / RX (PA09)", "pad_type": "uart", "x_mm": 5.8, "capabilities": ["UART RX", "Digital I/O"], "voltage": "3.3V", "max_ma": 20, "notes": "Hardware UART RX."},
+    {"id": "D8", "label": "D8 / SCK (PC03)", "pad_type": "gpio", "x_mm": 7.2, "capabilities": ["SPI SCK", "Digital I/O", "PWM"], "voltage": "3.3V", "max_ma": 20, "notes": "Hardware SPI SCK / PWM output."},
+    {"id": "D10", "label": "D10 / MOSI (PC05)", "pad_type": "pwm", "x_mm": 8.6, "capabilities": ["SPI MOSI", "Hardware PWM", "Servo"], "voltage": "3.3V", "max_ma": 20, "notes": "Right Header PWM / SPI MOSI."},
+    {"id": "3V3", "label": "3V3 Regulated Out", "pad_type": "power", "x_mm": -6.0, "capabilities": ["3.3V Regulated Power Out (500mA max)"], "voltage": "3.3V", "max_ma": 500, "notes": "Powers 3.3V sensors (AHT10, Touch, OLED, TM1640) cleanly."},
+    {"id": "5V", "label": "5V VBUS Supply", "pad_type": "power", "x_mm": -4.0, "capabilities": ["5V USB-C VBUS"], "voltage": "5.0V", "max_ma": 500, "notes": "USB-C 5V VBUS supply pin when plugged into host."},
+    {"id": "GND", "label": "GND (Common)", "pad_type": "ground", "x_mm": 6.0, "capabilities": ["Common Ground (0V)"], "voltage": "0V", "max_ma": 1000, "notes": "Common ground reference."},
+]
+
 BOARD_PROFILES: Dict[str, Dict[str, Any]] = {
+    "xiao_mg24_sense": {
+        "id": "xiao_mg24_sense",
+        "name": "Seeed Studio XIAO MG24 Sense",
+        "short_name": "XIAO MG24",
+        "category": "mcu",
+        "mcu": "Silicon Labs EFR32MG24 (ARM Cortex-M33 @ 78MHz, 1.5MB Flash, 256KB RAM)",
+        "logic_v": 3.3,
+        "has_5v_rail": True,
+        "language": "Arduino C++ (.ino)",
+        "deploy_mode": "usb_arduino",
+        "usb_ids": {"vid": "0x2886", "pid": "0x0062", "product": "Seeed Studio XIAO MG24 (Sense) CMSIS-DAP"},
+        "pins": XIAO_MG24_PINS,
+        "sensors": ["LSM6DS3TR-C 6-Axis IMU", "Analog MEMS Mic", "CMSIS-DAP Debug", "VBAT Monitor"],
+        "wireless": ["Matter / Thread", "Zigbee 3.0", "Bluetooth 5.3 LE", "2.4 GHz"],
+    },
     "microbit_v2": {
         "id": "microbit_v2",
         "name": "BBC micro:bit v2.2",
+        "short_name": "micro:bit v2.2",
+        "category": "mcu",
         "mcu": "Nordic nRF52833 (ARM Cortex-M4F @ 64MHz, 3.3V logic)",
         "logic_v": 3.3,
         "has_5v_rail": False,
         "language": "MicroPython",
+        "deploy_mode": "usb_micropython",
+        "usb_ids": {"vid": "0x0d28", "pid": "0x0204", "product": "BBC micro:bit v2.2"},
         "pins": MICROBIT_V2_PINS,
         "sensors": ["5x5 LED Matrix", "Accelerometer & Compass", "MEMS Mic", "Piezo Speaker", "Touch Logo", "Temp"],
         "wireless": ["2.4 GHz Radio", "Bluetooth 5.1 LE"],
@@ -69,24 +104,72 @@ BOARD_PROFILES: Dict[str, Dict[str, Any]] = {
     "rpi5_16gb": {
         "id": "rpi5_16gb",
         "name": "Raspberry Pi 5 (16 GB)",
+        "short_name": "Raspberry Pi 5",
+        "category": "sbc",
         "mcu": "Broadcom BCM2712 Quad-Core Cortex-A76 @ 2.4GHz + RP1 I/O (3.3V GPIO, 5V Rail)",
         "logic_v": 3.3,
         "has_5v_rail": True,
         "language": "Python 3 (gpiozero / smbus2)",
+        "deploy_mode": "ssh_python",
         "pins": RPI5_GPIO_PINS,
         "sensors": ["40-Pin GPIO", "I2C1/SPI/PWM", "Dual USB 3.0", "PCIe", "CSI Camera"],
+        "wireless": ["Dual-Band Wi-Fi", "Bluetooth 5.0", "Gigabit Ethernet"],
+    },
+    "rpi4_8gb": {
+        "id": "rpi4_8gb",
+        "name": "Raspberry Pi 4 Model B (8 GB)",
+        "short_name": "Raspberry Pi 4B",
+        "category": "sbc",
+        "mcu": "Broadcom BCM2711 Quad-Core Cortex-A72 @ 1.8GHz (40-Pin GPIO, 3.3V Logic / 5V Rail)",
+        "logic_v": 3.3,
+        "has_5v_rail": True,
+        "language": "Python 3 (gpiozero / smbus2)",
+        "deploy_mode": "ssh_python",
+        "pins": RPI5_GPIO_PINS,
+        "sensors": ["40-Pin GPIO", "I2C1/SPI/PWM", "Dual micro-HDMI", "USB 3.0", "CSI Camera"],
         "wireless": ["Dual-Band Wi-Fi", "Bluetooth 5.0", "Gigabit Ethernet"],
     },
     "puppypi_pro": {
         "id": "puppypi_pro",
         "name": "PuppyPi Pro + LD19 LiDAR + WonderEcho",
+        "short_name": "PuppyPi + LiDAR",
+        "category": "robot",
         "mcu": "Raspberry Pi + Hiwonder STM32 Quadruped Controller (PH2.0 Sensor Bus + ROS 2 Humble)",
         "logic_v": 3.3,
         "has_5v_rail": True,
         "language": "ROS 2 Humble Python",
+        "deploy_mode": "ssh_ros2",
         "pins": PUPPYPI_PRO_PINS,
         "sensors": ["8x Bus Servos", "IMU", "HD Camera", "LD19 360° LiDAR", "WonderEcho AI Box", "PH2.0 Sensor Ports"],
         "wireless": ["Wi-Fi", "ROS 2 Bridge (:9090)"],
+    },
+    "rpi_zero2w": {
+        "id": "rpi_zero2w",
+        "name": "Raspberry Pi Zero 2 W",
+        "short_name": "Pi Zero 2 W",
+        "category": "sbc",
+        "mcu": "Broadcom BCM2710A1 Quad-Core Cortex-A53 @ 1.0GHz (Compact 40-Pin GPIO)",
+        "logic_v": 3.3,
+        "has_5v_rail": True,
+        "language": "Python 3 (gpiozero / smbus2)",
+        "deploy_mode": "ssh_python",
+        "pins": RPI5_GPIO_PINS,
+        "sensors": ["Compact 40-Pin GPIO", "I2C1/PWM", "Mini-HDMI", "USB OTG", "CSI Camera"],
+        "wireless": ["2.4 GHz Wi-Fi", "Bluetooth 4.2 BLE"],
+    },
+    "universal_pi": {
+        "id": "universal_pi",
+        "name": "Universal 40-Pin Linux Pi SBC",
+        "short_name": "Universal Pi",
+        "category": "sbc",
+        "mcu": "Standard 40-Pin ARM Linux SBC (Pi 3/4/5 / CM4 / Orange Pi / Jetson Header Compatible)",
+        "logic_v": 3.3,
+        "has_5v_rail": True,
+        "language": "Python 3 (gpiozero / smbus2)",
+        "deploy_mode": "ssh_python",
+        "pins": RPI5_GPIO_PINS,
+        "sensors": ["40-Pin Standard Header", "I2C1 (GPIO2/3)", "Hardware PWM (GPIO18)", "USB Host"],
+        "wireless": ["Wi-Fi / Ethernet SSH"],
     },
 }
 
@@ -620,7 +703,7 @@ def validate_project_wiring(
         and ordered ``wiring_steps``.
     """
     board = BOARD_PROFILES.get(board_id, BOARD_PROFILES["microbit_v2"])
-    shared_bus_pins = {"3V", "3V3", "5V", "GND", "P19", "P20", "GPIO2", "GPIO3", "I2C_1", "I2C_2"}
+    shared_bus_pins = {"3V", "3V3", "5V", "GND", "P19", "P20", "GPIO2", "GPIO3", "D4", "D5", "I2C_1", "I2C_2"}
     pin_owners: Dict[str, List[str]] = {}
     conflicts: List[str] = []
     warnings: List[str] = []
@@ -659,7 +742,7 @@ def validate_project_wiring(
         for wire in spec.get("wires", []):
             role = wire["to_role"]
             target_pin = sig_pin if role == "signal" else (sec_pin if role == "secondary" else role)
-            if target_pin == "3V" and board_id == "rpi5_16gb":
+            if target_pin == "3V" and board_id in {"rpi5_16gb", "rpi4_8gb", "rpi_zero2w", "universal_pi", "xiao_mg24_sense"}:
                 target_pin = "3V3"
             if not target_pin:
                 continue
@@ -688,20 +771,68 @@ def validate_project_wiring(
     }
 
 
+def _generate_xiao_mg24_arduino(
+    attachments: Sequence[Dict[str, Any]],
+    project_name: str = "XIAO MG24 Prototype",
+) -> str:
+    """Generate Arduino C++ (.ino) firmware tailored to Seeed Studio XIAO MG24 Sense."""
+    lines = [
+        f"// Seeed Studio XIAO MG24 Sense (EFR32MG24) Prototype: {project_name}",
+        "// USB Serial Monitor: 115200 baud (JSON telemetry + attached sensor drivers)",
+        "#include <Arduino.h>",
+        "#include <Wire.h>",
+        "",
+    ]
+    for idx, att in enumerate(attachments):
+        pin = str(att.get("pin") or "D0").upper()
+        lines.append(f"// Attachment #{idx + 1}: {att.get('label') or att.get('accessory_id')} on {pin}")
+    lines.extend(
+        [
+            "",
+            "void setup() {",
+            "  Serial.begin(115200);",
+            "  delay(200);",
+            "  Wire.begin(); // D4=SDA, D5=SCL on XIAO MG24",
+            "  pinMode(LED_BUILTIN, OUTPUT);",
+            '  Serial.println("{\\"event\\":\\"boot\\",\\"board\\":\\"xiao_mg24_sense\\",\\"project\\":\\"' + project_name.replace('"', "") + '\\"}");',
+            "}",
+            "",
+            "void loop() {",
+            "  static unsigned long lastMs = 0;",
+            "  if (millis() - lastMs >= 250) {",
+            "    lastMs = millis();",
+            "    digitalWrite(LED_BUILTIN, !digitalRead(LED_BUILTIN));",
+            "    int micRaw = analogRead(A0);",
+            '    Serial.print("{\\"board\\":\\"xiao_mg24_sense\\",\\"uptime_ms\\":");',
+            "    Serial.print(millis());",
+            '    Serial.print(",\\"mic_raw\\":");',
+            "    Serial.print(micRaw);",
+            '    Serial.println("}");',
+            "  }",
+            "}",
+        ]
+    )
+    return "\n".join(lines) + "\n"
+
+
 def generate_prototype_code(
     attachments: Sequence[Dict[str, Any]],
     project_name: str = "Prototype",
     board_id: str = "microbit_v2",
 ) -> str:
     """Auto-generate ready-to-run board-specific code for all attached accessories."""
-    if board_id == "rpi5_16gb":
+    if board_id == "xiao_mg24_sense":
+        return _generate_xiao_mg24_arduino(attachments, project_name=project_name)
+
+    if board_id in {"rpi5_16gb", "rpi4_8gb", "rpi_zero2w", "universal_pi"}:
+        board_label = (BOARD_PROFILES.get(board_id) or {}).get("name") or "Raspberry Pi"
         lines = [
             f"#!/usr/bin/env python3",
-            f'"""Raspberry Pi 5 Prototype: {project_name}"""',
+            f'"""{board_label} Prototype: {project_name}"""',
             "import time",
             "try:\n    import smbus2\n    bus = smbus2.SMBus(1)\nexcept Exception:\n    bus = None",
             "",
-            "print('Raspberry Pi 5 Prototype Started:', " + repr(project_name) + ")",
+            f"print('{board_label} Prototype Started:', " + repr(project_name) + ")",
         ]
         for att in attachments:
             aid = att.get("accessory_id")
@@ -782,8 +913,19 @@ def generate_prototype_code(
 # 1:1 Millimeter Mechanical Specs (inspired by Baggage Claims Device Envelope)
 # ---------------------------------------------------------------------------
 _BOARD_MECHANICAL_SPECS: Dict[str, Dict[str, Any]] = {
+    "xiao_mg24_sense": {
+        "dimensions_mm": [21.0, 17.8, 7.2],
+        "width_mm": 21.0,
+        "length_mm": 17.8,
+        "pcb_thickness_mm": 1.6,
+        "mass_g": 2.5,
+        "mounting_holes_mm": [[-8.0, -6.5, 2.0], [8.0, -6.5, 2.0], [-8.0, 6.5, 2.0], [8.0, 6.5, 2.0]],
+        "svg_icon_kind": "xiao_mg24_sense",
+    },
     "microbit_v2": {
         "dimensions_mm": [51.6, 42.0, 11.7],
+        "width_mm": 51.6,
+        "length_mm": 42.0,
         "pcb_thickness_mm": 1.6,
         "mass_g": 8.0,
         "mounting_holes_mm": [[-24.0, 16.5, 4.8], [-16.0, 16.5, 3.1], [16.0, 16.5, 3.1], [24.0, 16.5, 4.8]],
@@ -791,17 +933,48 @@ _BOARD_MECHANICAL_SPECS: Dict[str, Dict[str, Any]] = {
     },
     "rpi5_16gb": {
         "dimensions_mm": [85.0, 56.0, 16.0],
+        "width_mm": 85.0,
+        "length_mm": 56.0,
         "pcb_thickness_mm": 1.6,
         "mass_g": 46.0,
         "mounting_holes_mm": [[-39.0, -24.5, 2.75], [19.0, -24.5, 2.75], [-39.0, 24.5, 2.75], [19.0, 24.5, 2.75]],
         "svg_icon_kind": "rpi5_16gb",
     },
+    "rpi4_8gb": {
+        "dimensions_mm": [85.0, 56.0, 16.0],
+        "width_mm": 85.0,
+        "length_mm": 56.0,
+        "pcb_thickness_mm": 1.6,
+        "mass_g": 46.0,
+        "mounting_holes_mm": [[-39.0, -24.5, 2.75], [19.0, -24.5, 2.75], [-39.0, 24.5, 2.75], [19.0, 24.5, 2.75]],
+        "svg_icon_kind": "rpi4_8gb",
+    },
     "puppypi_pro": {
         "dimensions_mm": [149.0, 226.0, 46.0],
+        "width_mm": 149.0,
+        "length_mm": 226.0,
         "pcb_thickness_mm": 2.0,
         "mass_g": 720.0,
         "mounting_holes_mm": [[-45.0, -60.0, 3.2], [45.0, -60.0, 3.2], [-45.0, 60.0, 3.2], [45.0, 60.0, 3.2]],
         "svg_icon_kind": "puppypi_pro",
+    },
+    "rpi_zero2w": {
+        "dimensions_mm": [65.0, 30.0, 5.2],
+        "width_mm": 65.0,
+        "length_mm": 30.0,
+        "pcb_thickness_mm": 1.4,
+        "mass_g": 11.0,
+        "mounting_holes_mm": [[-29.0, -11.5, 2.75], [29.0, -11.5, 2.75], [-29.0, 11.5, 2.75], [29.0, 11.5, 2.75]],
+        "svg_icon_kind": "rpi_zero2w",
+    },
+    "universal_pi": {
+        "dimensions_mm": [85.0, 56.0, 16.0],
+        "width_mm": 85.0,
+        "length_mm": 56.0,
+        "pcb_thickness_mm": 1.6,
+        "mass_g": 42.0,
+        "mounting_holes_mm": [[-39.0, -24.5, 2.75], [19.0, -24.5, 2.75], [-39.0, 24.5, 2.75], [19.0, 24.5, 2.75]],
+        "svg_icon_kind": "universal_pi",
     },
 }
 
@@ -889,6 +1062,35 @@ for _bid, _mspec in _BOARD_MECHANICAL_SPECS.items():
     if _bid in BOARD_PROFILES:
         BOARD_PROFILES[_bid].update(_mspec)
 
+def _populate_board_pin_maps(acc: Dict[str, Any]) -> None:
+    """Ensure every accessory defines smart default pins for all 7 supported hardware bases."""
+    pins_map = acc.setdefault("default_pins_by_board", {})
+    pi_pin = pins_map.get("rpi5_16gb") or {}
+    proto = str(acc.get("protocol") or "").lower()
+    cat = str(acc.get("category") or "").lower()
+
+    # Mirror 40-pin Raspberry Pi header defaults across Pi 4B, Pi Zero 2 W, and Universal Pi
+    if pi_pin:
+        for pi_alias in ("rpi4_8gb", "rpi_zero2w", "universal_pi"):
+            pins_map.setdefault(pi_alias, dict(pi_pin))
+
+    # Populate Seeed Studio XIAO MG24 Sense defaults by protocol/category
+    if "xiao_mg24_sense" not in pins_map:
+        if cat == "power":
+            x_pin = {"pin": "5V" if acc.get("requires_5v") else "3V3", "secondary_pin": None}
+        elif "i2c" in proto:
+            x_pin = {"pin": "D4", "secondary_pin": "D5"}
+        elif "pwm" in proto or "servo" in proto or "neopixel" in proto:
+            x_pin = {"pin": "D3", "secondary_pin": None}
+        elif "uart" in proto:
+            x_pin = {"pin": "D6", "secondary_pin": "D7"}
+        elif "tm1640" in proto:
+            x_pin = {"pin": "D1", "secondary_pin": "D2"}
+        else:
+            x_pin = {"pin": "D0", "secondary_pin": None}
+        pins_map["xiao_mg24_sense"] = x_pin
+
+
 for _acc in MICROBIT_ACCESSORIES:
     _aspec = _ACCESSORY_MECHANICAL_SPECS.get(_acc["id"])
     if _aspec:
@@ -899,6 +1101,7 @@ for _acc in MICROBIT_ACCESSORIES:
         _acc.setdefault("mounting_holes_mm", [])
         _acc.setdefault("cutout_profile", None)
         _acc.setdefault("svg_icon_kind", "generic")
+    _populate_board_pin_maps(_acc)
 
 
 # ---------------------------------------------------------------------------
@@ -977,8 +1180,12 @@ def _build_custom_spec(payload: Dict[str, Any]) -> Dict[str, Any]:
         "default_pin": default_pin,
         "secondary_pin": secondary_pin,
         "default_pins_by_board": {
+            "xiao_mg24_sense": {"pin": "D4" if is_i2c else "D0", "secondary_pin": "D5" if is_i2c else None},
             "microbit_v2": {"pin": default_pin, "secondary_pin": secondary_pin},
             "rpi5_16gb": {"pin": "GPIO3" if is_i2c else "GPIO17", "secondary_pin": "GPIO2" if is_i2c else None},
+            "rpi4_8gb": {"pin": "GPIO3" if is_i2c else "GPIO17", "secondary_pin": "GPIO2" if is_i2c else None},
+            "rpi_zero2w": {"pin": "GPIO3" if is_i2c else "GPIO17", "secondary_pin": "GPIO2" if is_i2c else None},
+            "universal_pi": {"pin": "GPIO3" if is_i2c else "GPIO17", "secondary_pin": "GPIO2" if is_i2c else None},
             "puppypi_pro": {"pin": "I2C_1" if is_i2c else "IO_1", "secondary_pin": None},
         },
         "needs_power": True,

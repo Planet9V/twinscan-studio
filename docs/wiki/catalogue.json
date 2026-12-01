@@ -3,7 +3,7 @@
   "flagship_hardware": "Hiwonder PuppyPi Pro (Raspberry Pi 5 8 GB + LD19 360° ToF LiDAR + icSpring UVC Camera + WonderEcho Pro + 2S LiPo + ROS 2 Humble)",
   "primary_language": "Python",
   "comparison_language": "TypeScript",
-  "version": "2.5.0",
+  "version": "2.6.0",
   "routes_count": 19,
   "pages_count": 10,
   "modules_count": 5,
@@ -31,7 +31,7 @@
           "name": "02-onboarding-zero-to-hero",
           "category": "Onboarding",
           "file": "02-onboarding-zero-to-hero.md",
-          "prompt": "Walk newcomers from Python/TypeScript/ROS 2/Three.js/React Flow foundations through TwinScan v2.5.0 architecture, local Docker setup, pytest verification, and a 48-term glossary citing docker-compose.yml:1, src/app/config.py:11, src/lidar/ld19_parser.py:48, src/vision/robot_ai_vision.py:274, and frontend/src/components/layout/EigeniaShell.tsx:100.",
+          "prompt": "Walk newcomers from Python/TypeScript/ROS 2/Three.js/React Flow foundations through TwinScan v2.6.0 architecture, local Docker setup, pytest verification, and a 48-term glossary citing docker-compose.yml:1, src/app/config.py:11, src/lidar/ld19_parser.py:48, src/vision/robot_ai_vision.py:274, and frontend/src/components/layout/EigeniaShell.tsx:100.",
           "children": []
         }
       ]
@@ -41,14 +41,14 @@
       "name": "getting-started",
       "category": "Introduction",
       "collapsed": false,
-      "prompt": "Introduce TwinScan Studio v2.5.0's local-first maker philosophy, 5 activatable modules, 5 presets, and day-one PuppyPi Pro directions citing src/api/routes_modules.py:15, frontend/src/config/studioModules.ts:45, and src/devices/envelope.py:272.",
+      "prompt": "Introduce TwinScan Studio v2.6.0's local-first maker philosophy, 5 activatable modules, 5 presets, and 7 hardware basis profiles including Seeed Studio XIAO MG24 Sense citing src/api/routes_modules.py:15, src/microbit/catalog.py:73, frontend/src/config/studioModules.ts:45, and src/devices/envelope.py:272.",
       "children": [
         {
-          "title": "TwinScan Studio v2.5.0 Master Wiki",
+          "title": "TwinScan Studio v2.6.0 Master Wiki",
           "name": "README",
           "category": "Overview",
           "file": "README.md",
-          "prompt": "Index all 10 v2.5.0 documentation guides with persona reading paths (First-Time User, Maker, Operator, Admin, Developer) citing src/app/factory.py:179, src/api/routes_modules.py:15, src/api/routes_telemetry.py:11, src/microbit/pcb_exporter.py:52, and frontend/src/components/layout/EigeniaShell.tsx:100.",
+          "prompt": "Index all 10 v2.6.0 documentation guides with persona reading paths (First-Time User, Maker, Operator, Admin, Developer) citing src/app/factory.py:179, src/api/routes_modules.py:15, src/api/routes_telemetry.py:11, src/microbit/pcb_exporter.py:52, and frontend/src/components/layout/EigeniaShell.tsx:100.",
           "children": []
         },
         {
@@ -56,7 +56,7 @@
           "name": "00-introduction",
           "category": "Introduction",
           "file": "00-introduction.md",
-          "prompt": "Explain TwinScan Studio v2.5.0's 100% local cloud-free maker vision, 5 activatable modules + 5 presets, and 6 hardware profiles led by Hiwonder PuppyPi Pro citing docker-compose.yml:1, src/devices/envelope.py:272, src/api/routes_modules.py:15, and frontend/src/config/studioModules.ts:45.",
+          "prompt": "Explain TwinScan Studio v2.6.0's 100% local cloud-free maker vision, 5 activatable modules + 5 presets, and 7 hardware basis profiles (Seeed XIAO MG24 Sense, BBC micro:bit v2.2, Raspberry Pi 5, Raspberry Pi 4B, PuppyPi Pro, Raspberry Pi Zero 2 W, Universal 40-Pin Pi) citing docker-compose.yml:1, src/microbit/catalog.py:73, src/devices/envelope.py:272, and frontend/src/config/studioModules.ts:45.",
           "children": []
         },
         {
@@ -74,10 +74,10 @@
       "name": "deep-dive",
       "category": "Capabilities",
       "collapsed": false,
-      "prompt": "Document every v2.5.0 subsystem, PolicyGate governance, admin workflow, developer API, troubleshooting runbook, and complete 19-route / 20-router site tree.",
+      "prompt": "Document every v2.6.0 subsystem, 7 Hardware Bases + XIAO MG24 USB Bridge, PolicyGate governance, admin workflow, developer API, troubleshooting runbook, and complete 19-route / 20-router site tree.",
       "children": [
         {
-          "title": "Capabilities Deep-Dive (v2.5.0)",
+          "title": "Capabilities Deep-Dive (v2.6.0)",
           "name": "03-capabilities-guide",
           "category": "Capabilities",
           "file": "03-capabilities-guide.md",
@@ -142,11 +142,11 @@
           "children": []
         },
         {
-          "title": "Complete UI & API Site Tree (v2.5.0)",
+          "title": "Complete UI & API Site Tree (v2.6.0)",
           "name": "08-site-tree",
           "category": "Reference",
           "file": "08-site-tree.md",
-          "prompt": "Exhaustive v2.5.0 map of all 19 Next.js 16 routes (/ through /playback and /wiki), 5 activatable modules + 22 submodules + 5 presets, all 20 FastAPI routers (247 OpenAPI paths), query tabs, slide-over drawers (ModuleActivatorDrawer, CommandPalette), and keyboard shortcuts (Cmd+K, I, Space, Left/Right, Cmd+Z) citing frontend/src/config/studioModules.ts:45, frontend/src/components/layout/EigeniaShell.tsx:62, frontend/src/components/layout/ModuleActivatorDrawer.tsx:12, frontend/src/components/layout/CommandPalette.tsx:57, src/api/routes_modules.py:15, and src/app/factory.py:319.",
+          "prompt": "Exhaustive v2.6.0 map of all 19 Next.js 16 routes (/ through /playback and /wiki), 7 hardware bases in /microbit, 5 activatable modules + 22 submodules + 5 presets, all 20 FastAPI routers, query tabs, slide-over drawers, and keyboard shortcuts citing frontend/src/config/studioModules.ts:45, src/microbit/catalog.py:73, src/api/routes_modules.py:15, and src/app/factory.py:319.",
           "children": []
         }
       ]

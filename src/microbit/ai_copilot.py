@@ -503,6 +503,59 @@ def _compile_rules_to_puppypi_ros2(
     return "\n".join(lines) + "\n"
 
 
+def _compile_rules_to_xiao_arduino(
+    attachments: Sequence[Dict[str, Any]],
+    sim_rules: Sequence[Dict[str, Any]],
+    project_name: str = "XIAO MG24 Prototype",
+) -> str:
+    """Compile attached accessories and interactive simulator rules into Arduino C++ (.ino) for XIAO MG24 Sense."""
+    att_comments = [
+        f"// Attached: {a.get('label') or a.get('accessory_id')} on {a.get('pin')}"
+        for a in attachments
+    ] or ["// Onboard LSM6DS3TR-C IMU + MEMS Mic ready on XIAO MG24 Sense"]
+    rule_cases: List[str] = []
+    for r in sim_rules:
+        trig = str(r.get("trigger") or "").strip().lower()
+        if not trig:
+            continue
+        speak = str(r.get("speak_text") or "").replace('"', "")[:48]
+        angle = r.get("servo_angle")
+        rule_cases.append(
+            f'  // Rule {trig}: LED={r.get("led_icon", "HAPPY")} speak="{speak}" servo={angle}'
+        )
+    return "\n".join(
+        [
+            f"// Seeed Studio XIAO MG24 Sense (EFR32MG24) — {project_name}",
+            "#include <Arduino.h>",
+            "#include <Wire.h>",
+            *att_comments,
+            *rule_cases,
+            "",
+            "void setup() {",
+            "  Serial.begin(115200);",
+            "  delay(200);",
+            "  Wire.begin(); // D4=SDA, D5=SCL",
+            "  pinMode(LED_BUILTIN, OUTPUT);",
+            '  Serial.println("{\\"event\\":\\"ready\\",\\"board\\":\\"xiao_mg24_sense\\"}");',
+            "}",
+            "",
+            "void loop() {",
+            "  static unsigned long lastMs = 0;",
+            "  if (millis() - lastMs >= 250) {",
+            "    lastMs = millis();",
+            "    digitalWrite(LED_BUILTIN, !digitalRead(LED_BUILTIN));",
+            "    int micRaw = analogRead(A0);",
+            '    Serial.print("{\\"board\\":\\"xiao_mg24_sense\\",\\"uptime_ms\\":");',
+            "    Serial.print(millis());",
+            '    Serial.print(",\\"mic_raw\\":");',
+            "    Serial.print(micRaw);",
+            '    Serial.println("}");',
+            "  }",
+            "}",
+        ]
+    ) + "\n"
+
+
 def compile_rules_to_board_code(
     attachments: Sequence[Dict[str, Any]],
     sim_rules: Sequence[Dict[str, Any]],
@@ -515,14 +568,16 @@ def compile_rules_to_board_code(
     Args:
         attachments: List of attached accessory dicts with ``accessory_id`` and ``pin``.
         sim_rules: List of structured trigger->action simulator rules.
-        board_id: Target controller board ID (``microbit_v2``, ``rpi5_16gb``, or ``puppypi_pro``).
+        board_id: Target controller board ID across all 7 hardware bases.
         project_name: Project display name for script header.
 
     Returns:
-        Runnable MicroPython, Raspberry Pi 5 Python 3, or ROS 2 Humble Python source code.
+        Runnable Arduino C++, MicroPython, Raspberry Pi Python 3, or ROS 2 Humble Python source code.
     """
     bid = str(board_id or "microbit_v2").strip().lower()
-    if bid == "rpi5_16gb":
+    if bid == "xiao_mg24_sense":
+        return _compile_rules_to_xiao_arduino(attachments, sim_rules, project_name=project_name)
+    if bid in {"rpi5_16gb", "rpi4_8gb", "rpi_zero2w", "universal_pi"}:
         return _compile_rules_to_rpi5_python(attachments, sim_rules, project_name=project_name)
     if bid == "puppypi_pro":
         return _compile_rules_to_puppypi_ros2(attachments, sim_rules, project_name=project_name)

@@ -446,19 +446,30 @@ export const Microbit3DCanvas = React.forwardRef<Microbit3DHandle, Microbit3DCan
       interactiveMeshesRef.current.push(...builtBoard.interactiveMeshes);
       scene.add(builtBoard.group);
 
-      // Clickable ENIG Gold Pin Pads along front edge of board
+      // Clickable ENIG Gold Pin Pads along front/side edge of board
       const mats = createStudioMaterials();
+      const isPi85 = boardId === "rpi5_16gb" || boardId === "rpi4_8gb" || boardId === "universal_pi";
+      const padZ = isPi85
+        ? 2.55
+        : boardId === "rpi_zero2w"
+          ? 1.35
+          : boardId === "xiao_mg24_sense"
+            ? 0.82
+            : 1.85;
       for (const p of pins) {
-        const isBig = p.pad_type === "ring" || boardId !== "microbit_v2";
+        const isXiao = boardId === "xiao_mg24_sense";
+        const isBig = !isXiao && (p.pad_type === "ring" || boardId !== "microbit_v2");
+        const padW = isXiao ? 0.14 : isBig ? 0.38 : 0.16;
+        const padD = isXiao ? 0.28 : isBig ? 0.52 : 0.44;
         const pad = new THREE.Mesh(
-          new RoundedBoxGeometry(isBig ? 0.38 : 0.16, 0.18, isBig ? 0.52 : 0.44, 2, 0.03),
+          new RoundedBoxGeometry(padW, 0.18, padD, 2, 0.03),
           (p.pad_type === "power"
             ? new THREE.MeshPhysicalMaterial({ color: 0xef4444, metalness: 0.7, roughness: 0.2 })
             : p.pad_type === "ground"
               ? new THREE.MeshPhysicalMaterial({ color: 0x64748b, metalness: 0.8, roughness: 0.25 })
               : mats.enigGold.clone())
         );
-        pad.position.set((p.x_mm || 0) / 10, 0.12, boardId === "rpi5_16gb" ? 2.55 : 1.85);
+        pad.position.set((p.x_mm || 0) / 10, 0.12, padZ);
         pad.userData = { pinId: p.id };
         pad.castShadow = true;
         builtBoard.group.add(pad);
@@ -979,7 +990,14 @@ export const Microbit3DCanvas = React.forwardRef<Microbit3DHandle, Microbit3DCan
                   ? att.secondary_pin || spec.secondary_pin || "P2"
                   : wire.to_role;
             const startX = pinXById.get(targetPinId) ?? 0;
-            const startZ = boardId === "rpi5_16gb" ? 2.55 : 1.95;
+            const startZ =
+              boardId === "rpi5_16gb" || boardId === "rpi4_8gb" || boardId === "universal_pi"
+                ? 2.55
+                : boardId === "rpi_zero2w"
+                  ? 1.35
+                  : boardId === "xiao_mg24_sense"
+                    ? 0.82
+                    : 1.95;
             const start = new THREE.Vector3(startX, 0.24, startZ);
             const end = new THREE.Vector3(bx + (wIdx - 1) * 0.22, by + 0.34, bz - 0.5);
 

@@ -17,11 +17,22 @@ export interface MicrobitAccessoryWire {
   color: string;
 }
 
-export type BoardId = "microbit_v2" | "rpi5_16gb" | "puppypi_pro";
+export type BoardId =
+  | "xiao_mg24_sense"
+  | "microbit_v2"
+  | "rpi5_16gb"
+  | "rpi4_8gb"
+  | "puppypi_pro"
+  | "rpi_zero2w"
+  | "universal_pi";
 
 export interface BoardProfile {
   id: BoardId;
   name: string;
+  short_name?: string;
+  category?: string;
+  deploy_mode?: "usb_arduino" | "usb_micropython" | "ssh_python" | "ssh_ros2" | string;
+  usb_ids?: Record<string, string> | string;
   mcu: string;
   logic_v: number;
   has_5v_rail: boolean;
@@ -323,12 +334,18 @@ export interface MicrobitCatalog {
 
 export interface MicrobitHardwareStatus {
   ok: boolean;
+  board_id?: BoardId | string;
+  deploy_mode?: string;
   connected: boolean;
   usb_detected?: boolean;
   serial_port?: string | null;
   flash_drive?: boolean;
   host_ip?: string;
   host_name?: string;
+  usb_ids?: string | null;
+  webserial_supported?: boolean;
+  bridge_cmd?: string;
+  live?: Record<string, unknown> | null;
   error?: string;
 }
 
@@ -705,17 +722,45 @@ export async function generateMicrobitCode(
   });
 }
 
-export async function getMicrobitHardwareStatus(): Promise<MicrobitHardwareStatus> {
-  return mbReq<MicrobitHardwareStatus>("/api/microbit/hardware/status");
+export function getFirmwareBundleZipUrl(projectId: string): string {
+  return `${API_URL}/api/microbit/projects/${encodeURIComponent(projectId)}/firmware/platformio.zip`;
+}
+
+export async function getMicrobitHardwareStatus(
+  boardId?: BoardId,
+  hostRobotId?: string
+): Promise<MicrobitHardwareStatus> {
+  const q = new URLSearchParams();
+  if (boardId) q.set("board_id", boardId);
+  if (hostRobotId) q.set("host_robot_id", hostRobotId);
+  const qs = q.toString();
+  return mbReq<MicrobitHardwareStatus>(`/api/microbit/hardware/status${qs ? `?${qs}` : ""}`);
 }
 
 export async function deployMicrobitCode(
-  code: string
-): Promise<{ ok: boolean; host_name?: string; upload?: string; boot?: string }> {
+  code: string,
+  opts?: {
+    board_id?: BoardId;
+    project_id?: string;
+    project_name?: string;
+    host_robot_id?: string;
+    lease_id?: string;
+  }
+): Promise<{
+  ok: boolean;
+  board_id?: string;
+  deploy_mode?: string;
+  host_name?: string;
+  download_url?: string;
+  webserial_baud?: number;
+  bridge_cmd?: string;
+  upload?: string;
+  boot?: string;
+}> {
   return mbReq("/api/microbit/hardware/deploy", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ code }),
+    body: JSON.stringify({ code, ...(opts || {}) }),
   });
 }
 

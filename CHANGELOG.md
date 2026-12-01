@@ -4,6 +4,19 @@ All notable changes to **Eigenia // TwinScan Studio** are documented in this fil
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [2.6.0] - 2026-11-30
+
+### Added
+- **7 Hardware Lab Starting Bases (`src/microbit/catalog.py`, `interface_rules.py`, `prototype_pack.py`, `ai_copilot.py`):**
+  - Added full hardware, ERC, mechanical STL/CAD/PCB specs, and AI rule compilation for **Seeed Studio XIAO MG24 Sense** (`xiao_mg24_sense`, `21×17.8 mm`, `VID 0x2886 / PID 0x0062`, Arduino C++ `.ino`, `D4`/`D5` I2C + `D10` PWM), **Raspberry Pi 4 Model B** (`rpi4_8gb`), **Raspberry Pi Zero 2 W** (`rpi_zero2w`), and **Universal 40-Pin Linux Pi SBC** (`universal_pi`) alongside `microbit_v2`, `rpi5_16gb`, and `puppypi_pro`.
+  - Removed the 3-board restriction in `src/microbit/project_store.py` so users can create, save, and reload separate projects per hardware basis while attaching any catalog or custom components.
+- **Multi-Target Deploy & macOS XIAO MG24 USB Bridge (`src/microbit/bridge.py`, `src/bridge/mac_xiao_bridge.py`, `src/api/routes_microbit.py`):**
+  - Replaced single micro:bit-only deploy with board-aware dispatch across `usb_arduino`, `usb_micropython`, `ssh_python`, and `ssh_ros2` guarded by `PolicyGate` and global E-STOP (HTTP `423`).
+  - Added `GET /api/microbit/projects/{id}/firmware/platformio.zip`, `POST /api/microbit/hardware/xiao-heartbeat`, `GET /api/microbit/hardware/xiao-live`, and `src/bridge/mac_xiao_bridge.py` for auto-detecting `/dev/cu.usbmodem*` (`0x2886:0x0062`) on macOS.
+- **3D PBR Boards, Project Basis Picker & WebSerial UI (`frontend/src/components/microbit/`):**
+  - Expanded `PbrHardwareFactory.ts` and `Microbit3DCanvas.tsx` with 1:1 mm 3D meshes and pin alignment for XIAO MG24 Sense, Pi Zero 2 W, Pi 4B, and Universal 40-Pin Pi.
+  - Upgraded `MicrobitLabStudio.tsx` with a 7-board top switcher, Hardware Basis Picker modal, inline WebSerial monitor (`0x2886:0x0062` @ 115200 baud), `PlatformIO .zip` download, and board-specific deploy labels.
+
 ## [2.5.0] - 2026-11-29
 
 ### Added

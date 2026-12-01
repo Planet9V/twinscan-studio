@@ -283,7 +283,7 @@ export function MissionControlLanding() {
           <div className="space-y-1.5">
             <div className="flex flex-wrap items-center gap-2">
               <Badge variant="default">MISSION CONTROL</Badge>
-              <Badge variant="sky">v2.5.0</Badge>
+              <Badge variant="sky">v2.6.0</Badge>
               <Badge variant={isRos2 ? "default" : "sky"}>
                 <Zap className="h-3 w-3" />
                 {isRos2 ? "ROS 2 HUMBLE DDS" : "ROS 1 NOETIC"}

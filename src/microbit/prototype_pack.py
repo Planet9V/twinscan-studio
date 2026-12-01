@@ -27,6 +27,14 @@ from src.microbit.print_materials import HEAT_SET_INSERTS, get_material
 
 # Grounded electrical current & unit-cost reference profiles (explicit basis tag!)
 _BOARD_POWER_AND_COST: Dict[str, Dict[str, Any]] = {
+    "xiao_mg24_sense": {
+        "normal_ma": 22,
+        "peak_ma": 65,
+        "rail_3v3_max_ma": 500,
+        "rail_5v_max_ma": 500,
+        "unit_cost_usd": 13.90,
+        "basis": "spec",
+    },
     "microbit_v2": {
         "normal_ma": 35,
         "peak_ma": 90,
@@ -42,6 +50,30 @@ _BOARD_POWER_AND_COST: Dict[str, Dict[str, Any]] = {
         "rail_5v_max_ma": 1600,
         "unit_cost_usd": 120.0,
         "basis": "spec",
+    },
+    "rpi4_8gb": {
+        "normal_ma": 950,
+        "peak_ma": 1950,
+        "rail_3v3_max_ma": 500,
+        "rail_5v_max_ma": 1200,
+        "unit_cost_usd": 75.0,
+        "basis": "spec",
+    },
+    "rpi_zero2w": {
+        "normal_ma": 260,
+        "peak_ma": 600,
+        "rail_3v3_max_ma": 500,
+        "rail_5v_max_ma": 900,
+        "unit_cost_usd": 15.0,
+        "basis": "spec",
+    },
+    "universal_pi": {
+        "normal_ma": 800,
+        "peak_ma": 1800,
+        "rail_3v3_max_ma": 500,
+        "rail_5v_max_ma": 1200,
+        "unit_cost_usd": 45.0,
+        "basis": "estimate",
     },
     "puppypi_pro": {
         "normal_ma": 1800,
@@ -744,7 +776,8 @@ def build_prototype_release_zip(project: Dict[str, Any]) -> Tuple[bytes, str]:
     with zipfile.ZipFile(zbuf, "w", compression=zipfile.ZIP_DEFLATED) as zf:
         zf.writestr("BOM/bom.csv", bom_buf.getvalue())
         zf.writestr("Electronics/wire_cut_list.csv", wire_buf.getvalue())
-        zf.writestr("Electronics/firmware.py", str(project.get("code") or "# Firmware\n"))
+        fw_ext = "ino" if board_id == "xiao_mg24_sense" else "py"
+        zf.writestr(f"Electronics/firmware.{fw_ext}", str(project.get("code") or "// Firmware\n"))
         zf.writestr("Documentation/ASSEMBLY_AND_BRINGUP.md", guide_md)
         zf.writestr("Documentation/mounting_template_1to1.svg", template_svg)
         if mesh is not None:

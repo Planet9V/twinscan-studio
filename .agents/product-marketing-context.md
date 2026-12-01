@@ -1,9 +1,9 @@
 # Product Marketing Context
 
-*Last updated: 2026-11-29 (v2.5.0)*
+*Last updated: 2026-11-30 (v2.6.0)*
 
 ## Product Overview
-**One-liner:** One modular, local-first Docker workbench to drive real robots, replay `.mcap` telemetry, scan rooms into exportable 3D digital twins, and design-to-fab Raspberry Pi / micro:bit enclosures + 2-layer Carrier PCBs with a policy-gated AI copilot.
+**One-liner:** One modular, local-first Docker workbench to drive real robots, replay `.mcap` telemetry, scan rooms into exportable 3D digital twins, and design-to-fab across **7 Hardware Bases** (including Seeed Studio XIAO MG24 Sense, micro:bit v2.2, Raspberry Pi 5/4B/Zero 2 W, PuppyPi Pro, and Universal 40-Pin Pi) with 2-layer Carrier PCBs and a policy-gated AI copilot.
 **What it does:** TwinScan Studio unifies ROS 2 robot control, Foxglove-compatible `.mcap` telemetry playback, live LD19 LiDAR + camera 3D room reconstruction, multi-camera overwatch, and an end-to-end 3D Hardware/EDA/CAD + 2-layer RS-274X Gerber/KiCad PCB studio inside 5 activatable workspace modules (`Guided Starter`, `Hardware Maker`, `Robot Operator`, `Spatial Scanner`, `Full Studio`). Its `PolicyGate` airlock, 28-tool copilot, multimodal 3D visual review, and hybrid `pgvector` + Neo4j RAG run locally with zero cloud lock-in.
 **Product category:** Local-First Robotics Digital Twin & AI Hardware Prototyping Studio (bridging Robotics Ops/Visualization and AI CAD/EDA).
 **Product type:** Self-hosted Open-Source Software (Apache 2.0) deployed locally via Docker Compose (`Python 3.13` / `Next.js 16` / `PostgreSQL 18 + pgvector` / `Neo4j 5`).
@@ -20,7 +20,7 @@
 **Use cases:**
 - Live Hiwonder PuppyPi Pro / ROS 2 Humble room scanning (`2.16 cm` fusion RMSE) and frontier autonomous patrol with low-battery Return-to-Home.
 - Multi-camera WebRTC + Raspberry Pi 5 4K Overwatch fusion with live GDOP placement advisor and AprilTag/homography extrinsics.
-- Concept-to-prototype hardware lab (`BBC micro:bit v2.2`, `Raspberry Pi 5`, `PuppyPi Pro`, `Pi Zero 2 W`) exporting `.STEP`, stepped split-lid `.STL`/`.3MF`, `1:1 .SVG` drill guides, `bom.csv`, and `wire_cut_list.csv`.
+- Concept-to-prototype hardware lab across **7 Hardware Bases** (`Seeed Studio XIAO MG24 Sense` over Mac USB/WebSerial/PlatformIO `.zip`, `BBC micro:bit v2.2`, `Raspberry Pi 5`, `Raspberry Pi 4 Model B`, `PuppyPi Pro + LD19 LiDAR`, `Raspberry Pi Zero 2 W`, and `Universal 40-Pin Linux Pi`) exporting `.STEP`, stepped split-lid `.STL`/`.3MF`, `1:1 .SVG` drill guides, `bom.csv`, and `wire_cut_list.csv`.
 - Policy-gated hardware/robot AI agent workflows via `TwinScanToolRegistry` (28 tools), `AI Visual Review`, `Datasheet-to-Part`, and MCP stdio/HTTP bridges.
 
 ## Personas

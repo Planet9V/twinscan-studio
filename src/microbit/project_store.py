@@ -10,7 +10,7 @@ import uuid
 from typing import Any, Dict, List, Optional
 
 from src.microbit.cad_kernel import default_cad_document, sanitize_cad_document
-from src.microbit.catalog import STARTER_TEMPLATES, validate_project_wiring
+from src.microbit.catalog import BOARD_PROFILES, STARTER_TEMPLATES, generate_prototype_code, validate_project_wiring
 from src.microbit.enclosure_cad import (
     compute_layout_envelope,
     default_attachment_position_mm,
@@ -169,17 +169,24 @@ class MicrobitProjectStore:
     def create_project(self, *, name: str, description: str = "", board_id: str = "microbit_v2") -> Dict[str, Any]:
         """Create and persist a new blank multi-board prototype project."""
         now = time.time()
+        clean_board = board_id if board_id in BOARD_PROFILES else "microbit_v2"
+        clean_name = name.strip() or f"{BOARD_PROFILES[clean_board]['name']} Project"
+        starter_code = (
+            STARTER_TEMPLATES[0]["code"]
+            if clean_board == "microbit_v2"
+            else generate_prototype_code([], project_name=clean_name, board_id=clean_board)
+        )
         proj = {
             "id": f"mb_{uuid.uuid4().hex[:8]}",
-            "name": name.strip() or "New Hardware Prototype",
-            "board_id": board_id if board_id in {"microbit_v2", "rpi5_16gb", "puppypi_pro"} else "microbit_v2",
+            "name": clean_name,
+            "board_id": clean_board,
             "description": description.strip(),
             "attachments": [],
             "sim_rules": [],
             "enclosure_config": default_enclosure_config(),
             "custom_shapes": [],
             "chat_history": [],
-            "code": STARTER_TEMPLATES[0]["code"],
+            "code": starter_code,
             "created_at": now,
             "updated_at": now,
         }

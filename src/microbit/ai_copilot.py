@@ -510,13 +510,15 @@ def _compile_rules_to_puppypi_ros2(
 def _compile_rules_to_xiao_arduino(
     attachments: Sequence[Dict[str, Any]],
     sim_rules: Sequence[Dict[str, Any]],
-    project_name: str = "XIAO MG24 Prototype",
+    project_name: str = "XIAO Prototype",
+    board_id: str = "xiao_mg24_sense",
 ) -> str:
-    """Compile attached accessories and interactive simulator rules into Arduino C++ (.ino) for XIAO MG24 Sense."""
+    """Compile attached accessories and interactive simulator rules into Arduino C++ (.ino) for Seeed XIAO boards."""
+    board_label = (BOARD_PROFILES.get(board_id) or {}).get("name") or "Seeed Studio XIAO"
     att_comments = [
         f"// Attached: {a.get('label') or a.get('accessory_id')} on {a.get('pin')}"
         for a in attachments
-    ] or ["// Onboard LSM6DS3TR-C IMU + MEMS Mic ready on XIAO MG24 Sense"]
+    ] or [f"// {board_label} ready"]
     rule_cases: List[str] = []
     for r in sim_rules:
         trig = str(r.get("trigger") or "").strip().lower()
@@ -529,7 +531,7 @@ def _compile_rules_to_xiao_arduino(
         )
     return "\n".join(
         [
-            f"// Seeed Studio XIAO MG24 Sense (EFR32MG24) — {project_name}",
+            f"// {board_label} — {project_name}",
             "#include <Arduino.h>",
             "#include <Wire.h>",
             *att_comments,
@@ -540,7 +542,7 @@ def _compile_rules_to_xiao_arduino(
             "  delay(200);",
             "  Wire.begin(); // D4=SDA, D5=SCL",
             "  pinMode(LED_BUILTIN, OUTPUT);",
-            '  Serial.println("{\\"event\\":\\"ready\\",\\"board\\":\\"xiao_mg24_sense\\"}");',
+            f'  Serial.println("{{\\"event\\":\\"ready\\",\\"board\\":\\"{board_id}\\"}}");',
             "}",
             "",
             "void loop() {",
@@ -548,11 +550,11 @@ def _compile_rules_to_xiao_arduino(
             "  if (millis() - lastMs >= 250) {",
             "    lastMs = millis();",
             "    digitalWrite(LED_BUILTIN, !digitalRead(LED_BUILTIN));",
-            "    int micRaw = analogRead(A0);",
-            '    Serial.print("{\\"board\\":\\"xiao_mg24_sense\\",\\"uptime_ms\\":");',
+            "    int sensorRaw = analogRead(D0);",
+            f'    Serial.print("{{\\"board\\":\\"{board_id}\\",\\"uptime_ms\\":");',
             "    Serial.print(millis());",
-            '    Serial.print(",\\"mic_raw\\":");',
-            "    Serial.print(micRaw);",
+            '    Serial.print(",\\"a0_raw\\":");',
+            "    Serial.print(sensorRaw);",
             '    Serial.println("}");',
             "  }",
             "}",
@@ -579,8 +581,8 @@ def compile_rules_to_board_code(
         Runnable Arduino C++, MicroPython, Raspberry Pi Python 3, or ROS 2 Humble Python source code.
     """
     bid = str(board_id or "microbit_v2").strip().lower()
-    if bid == "xiao_mg24_sense":
-        return _compile_rules_to_xiao_arduino(attachments, sim_rules, project_name=project_name)
+    if bid in {"xiao_mg24_sense", "xiao_esp32s3", "xiao_esp32s3_sense", "xiao_nrf52840", "esp32_cam_ov2640"}:
+        return _compile_rules_to_xiao_arduino(attachments, sim_rules, project_name=project_name, board_id=bid)
     if bid in {"rpi5_16gb", "rpi4_8gb", "rpi_zero2w", "universal_pi"}:
         return _compile_rules_to_rpi5_python(attachments, sim_rules, project_name=project_name)
     if bid == "puppypi_pro":
@@ -923,6 +925,7 @@ def execute_copilot_cli_command(
             "• /status — inspect everything currently on the 3D canvas\n"
             "• /research <query or URL> — search the web via Perplexity/OpenRouter/DuckDuckGo for specs, schematics & code\n"
             "• /research-add <module or URL> — research specs online, add custom 3D part & ERC-wire onto canvas\n"
+            "• /import-design <pasted spec> — parse a full multi-unit build list & prepare canvas/enclosure blueprints\n"
             "• /add <part> [pin] — place & wire a component (e.g. /add ultrasonic, /add temp, /add servo P0)\n"
             "• /wire <part> <pin> — validate & connect a component pin via electrical rules\n"
             "• /move <part> <x> <y> [z] — move a 3D part to exact millimeter coordinates\n"
@@ -1219,6 +1222,36 @@ def _format_research_reply(
     return "\n".join(lines)
 
 
+def _looks_like_design_spec(text: str) -> bool:
+    """Return True when pasted Co-Pilot text contains a multi-part product design or BOM."""
+    low = text.lower()
+    if len(text) < 120:
+        return False
+    has_unit = ("unit a" in low and ("unit b" in low or "build list" in low)) or ("build list:" in low)
+    has_bom_cols = ("exact spec" in low and ("est. price" in low or "where to buy" in low))
+    has_poc_bom = ("dfplayer mini" in low and ("mpu-6050" in low or "accelerometer" in low) and "speaker" in low)
+    return has_unit or has_bom_cols or has_poc_bom
+
+
+def _format_blueprint_reply(blueprint: Dict[str, Any]) -> str:
+    """Format a parsed multi-unit DesignBlueprint summary cleanly for Co-Pilot chat."""
+    units = blueprint.get("units") or []
+    econ = blueprint.get("economics") or []
+    lines = [
+        f"[DESIGN BLUEPRINT PARSED · {blueprint.get('family_name', 'Product Design')}]",
+        f"Detected {len(units)} hardware unit(s): " + ", ".join(u.get("unit_label", "Unit") for u in units),
+    ]
+    for u in units:
+        lines.append(
+            f"• {u.get('name')} ({u.get('board_id')}, ~${u.get('est_prototype_cost_usd', 0):.2f}): "
+            f"{len(u.get('parts') or [])} part(s) · Enclosure: {', '.join(u.get('enclosure_features') or ['split_snap_lid'])}"
+        )
+    if econ:
+        lines.append(f"• Business Plan / SKU Economics: {len(econ)} SKU tier(s) extracted.")
+    lines.append("Click 'Review & Build All Units' below to create the linked 3D projects, ERC schematics & watertight enclosures.")
+    return "\n".join(lines)
+
+
 async def run_microbit_copilot_turn(
     *,
     project: Dict[str, Any],
@@ -1242,6 +1275,42 @@ async def run_microbit_copilot_turn(
         parts = stripped.split(maxsplit=1)
         cmd = parts[0].lower()
         arg_str = parts[1].strip() if len(parts) > 1 else ""
+        if cmd in {"/import-design", "/import"}:
+            if not arg_str:
+                res = execute_copilot_cli_command(
+                    project,
+                    "/help",
+                    canvas_context=canvas_context,
+                    policy_gate=policy_gate,
+                    lease_id=lease_id,
+                )
+                res["assistant_reply"] = "Paste your build list after `/import-design` or click the paperclip icon / 'Import Design' button to upload a file."
+                return res
+            from src.microbit.design_importer import parse_design_document
+
+            bp = await parse_design_document(arg_str, filename="copilot_pasted_spec.md")
+            attachments = [dict(a) for a in (project.get("attachments") or [])]
+            sim_rules = _sanitize_sim_rules(project.get("sim_rules") or [])
+            code = compile_rules_to_board_code(
+                attachments,
+                sim_rules,
+                board_id=board_id,
+                project_name=str(project.get("name") or "Prototype"),
+            )
+            return {
+                "assistant_reply": _format_blueprint_reply(bp),
+                "attachments": attachments,
+                "sim_rules": sim_rules,
+                "enclosure_config": sanitize_enclosure_config(project.get("enclosure_config")),
+                "custom_shapes": sanitize_custom_shapes(project.get("custom_shapes")),
+                "cad_document": sanitize_cad_document(project.get("cad_document")),
+                "code": code,
+                "provider": "design_parser",
+                "client_action": None,
+                "tool_trace": [{"tool": "cli:/import-design", "decision": "permit", "risk_tier": "read", "summary": f"Parsed {len(bp.get('units') or [])} unit(s)", "duration_ms": 0.0, "ok": True}],
+                "pending_approvals": [],
+                "design_blueprint": bp,
+            }
         if cmd in {"/research", "/search", "/find", "/lookup", "/perplexity", "/research-add", "/add-web"}:
             if not arg_str:
                 res = execute_copilot_cli_command(
@@ -1328,6 +1397,33 @@ async def run_microbit_copilot_turn(
             policy_gate=policy_gate,
             lease_id=lease_id,
         )
+
+    if _looks_like_design_spec(stripped):
+        from src.microbit.design_importer import parse_design_document
+
+        bp = await parse_design_document(stripped, filename="copilot_pasted_spec.md")
+        attachments = [dict(a) for a in (project.get("attachments") or [])]
+        sim_rules = _sanitize_sim_rules(project.get("sim_rules") or [])
+        code = compile_rules_to_board_code(
+            attachments,
+            sim_rules,
+            board_id=board_id,
+            project_name=str(project.get("name") or "Prototype"),
+        )
+        return {
+            "assistant_reply": _format_blueprint_reply(bp),
+            "attachments": attachments,
+            "sim_rules": sim_rules,
+            "enclosure_config": sanitize_enclosure_config(project.get("enclosure_config")),
+            "custom_shapes": sanitize_custom_shapes(project.get("custom_shapes")),
+            "cad_document": sanitize_cad_document(project.get("cad_document")),
+            "code": code,
+            "provider": "design_parser",
+            "client_action": None,
+            "tool_trace": [{"tool": "design_auto_detect", "decision": "permit", "risk_tier": "read", "summary": f"Parsed {len(bp.get('units') or [])} unit(s)", "duration_ms": 0.0, "ok": True}],
+            "pending_approvals": [],
+            "design_blueprint": bp,
+        }
 
     if not openrouter_api_key:
         low_msg = stripped.lower()

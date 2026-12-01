@@ -39,6 +39,7 @@ from src.microbit.catalog import (
     MICROBIT_ACCESSORIES,
     MICROBIT_V2_PINS,
     STARTER_TEMPLATES,
+    XIAO_BOARD_IDS,
     add_custom_component,
     delete_custom_component,
     generate_prototype_code,
@@ -138,10 +139,27 @@ class ValidateConnectionRequest(BaseModel):
 class CopilotChatRequest(BaseModel):
     """Natural-language or CLI instruction for the AI Hardware & CAD Co-Pilot."""
 
-    message: str = Field(..., min_length=1, max_length=1500)
+    message: str = Field(..., min_length=1, max_length=24000)
     canvas_context: Optional[Dict[str, Any]] = Field(default=None)
     lease_id: Optional[str] = Field(default=None, max_length=64)
     research_model: Optional[str] = Field(default=None, max_length=96)
+
+
+class ParseDesignRequest(BaseModel):
+    """Parse pasted full product specification / multi-unit BOM into a structured Blueprint."""
+
+    filename: str = Field(default="design_spec.md", max_length=120)
+    content: str = Field(..., min_length=4, max_length=260000)
+    use_ai: bool = Field(default=False)
+    enrich_web: bool = Field(default=False)
+
+
+class BuildDesignRequest(BaseModel):
+    """Assemble all selected units in a reviewed DesignBlueprint into linked canvas projects."""
+
+    blueprint: Dict[str, Any]
+    build_enclosures: bool = Field(default=True)
+    generate_firmware: bool = Field(default=True)
 
 
 class HardwareResearchRequest(BaseModel):
@@ -336,6 +354,7 @@ async def chat_with_microbit_copilot(
         "tool_trace": res.get("tool_trace") or [],
         "pending_approvals": res.get("pending_approvals") or [],
         "research_report": res.get("research_report"),
+        "design_blueprint": res.get("design_blueprint"),
         "project": saved,
     }
     if "accessories" in res:
@@ -1024,6 +1043,91 @@ async def run_project_visual_review(
     )
 
 
+@router.post("/design/parse")
+async def parse_full_design_text(request: Request, payload: ParseDesignRequest) -> Dict[str, Any]:
+    """Parse pasted Markdown/Text/CSV/JSON design specification into a multi-unit Blueprint."""
+    from src.app.config import get_settings
+    from src.microbit.design_importer import parse_design_document
+
+    runtime = getattr(request.app.state, "runtime", None)
+    repo = getattr(request.app.state, "twin_repo", None) or getattr(runtime, "repo", None)
+    raw_settings = (repo.get_settings_raw() if (repo is not None and hasattr(repo, "get_settings_raw")) else {}) or {}
+    cfg = get_settings()
+    merged_settings = {
+        "openrouter_api_key": raw_settings.get("openrouter_api_key") or getattr(cfg, "openrouter_api_key", ""),
+        "perplexity_api_key": raw_settings.get("perplexity_api_key") or getattr(cfg, "perplexity_api_key", ""),
+        "perplexity_base_url": raw_settings.get("perplexity_base_url") or getattr(cfg, "perplexity_base_url", ""),
+    }
+    try:
+        blueprint = await parse_design_document(
+            payload.content,
+            filename=payload.filename,
+            use_ai=payload.use_ai,
+            enrich_web=payload.enrich_web,
+            settings=merged_settings,
+        )
+        return {"ok": True, "blueprint": blueprint}
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@router.post("/design/parse-file")
+async def parse_full_design_file(
+    request: Request,
+    file: UploadFile = File(...),
+    use_ai: bool = Form(default=False),
+    enrich_web: bool = Form(default=False),
+) -> Dict[str, Any]:
+    """Upload a full design specification file (.md, .txt, .csv, .json) and parse units & enclosures."""
+    from src.app.config import get_settings
+    from src.microbit.design_importer import MAX_DESIGN_BYTES, parse_design_document
+
+    raw_bytes = await file.read()
+    if len(raw_bytes) > MAX_DESIGN_BYTES:
+        raise HTTPException(status_code=400, detail="Design file exceeds 512 KB size limit.")
+    content = raw_bytes.decode("utf-8", errors="replace")
+
+    runtime = getattr(request.app.state, "runtime", None)
+    repo = getattr(request.app.state, "twin_repo", None) or getattr(runtime, "repo", None)
+    raw_settings = (repo.get_settings_raw() if (repo is not None and hasattr(repo, "get_settings_raw")) else {}) or {}
+    cfg = get_settings()
+    merged_settings = {
+        "openrouter_api_key": raw_settings.get("openrouter_api_key") or getattr(cfg, "openrouter_api_key", ""),
+        "perplexity_api_key": raw_settings.get("perplexity_api_key") or getattr(cfg, "perplexity_api_key", ""),
+        "perplexity_base_url": raw_settings.get("perplexity_base_url") or getattr(cfg, "perplexity_base_url", ""),
+    }
+    try:
+        blueprint = await parse_design_document(
+            content,
+            filename=file.filename or "design_spec.md",
+            use_ai=use_ai,
+            enrich_web=enrich_web,
+            settings=merged_settings,
+        )
+        return {"ok": True, "blueprint": blueprint}
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@router.post("/design/build")
+async def build_design_units_on_canvas(request: Request, payload: BuildDesignRequest) -> Dict[str, Any]:
+    """Assemble all units in a reviewed DesignBlueprint into linked canvas projects + CAD enclosures."""
+    from src.microbit.design_importer import assemble_design_blueprint
+
+    store = _get_store(request)
+    try:
+        result = await asyncio.to_thread(
+            assemble_design_blueprint,
+            store,
+            payload.blueprint,
+            build_enclosures=payload.build_enclosures,
+            generate_firmware=payload.generate_firmware,
+        )
+        return {"ok": True, "accessories": MICROBIT_ACCESSORIES, **result}
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
 @router.post("/catalog/from-datasheet")
 async def create_component_from_datasheet(
     request: Request,
@@ -1100,18 +1204,21 @@ async def deploy_to_microbit(request: Request, payload: DeployCodeRequest) -> Di
                 detail="; ".join(verdict.get("reasons") or ["Deploy blocked by PolicyGate."]),
             )
 
-    if bid == "xiao_mg24_sense":
+    if bid in XIAO_BOARD_IDS or bid == "esp32_cam_ov2640":
+        profile = BOARD_PROFILES.get(bid) or BOARD_PROFILES["xiao_mg24_sense"]
         dl = f"/api/microbit/projects/{payload.project_id}/firmware/platformio.zip" if payload.project_id else None
         live = get_xiao_live_state()
+        usb_ids = profile.get("usb_ids") or {}
+        vid_pid = f"{str(usb_ids.get('vid', '0x2886')).replace('0x', '')}:{str(usb_ids.get('pid', '0x0062')).replace('0x', '')}"
         return {
             "ok": True,
             "board_id": bid,
             "deploy_mode": "usb_arduino",
-            "host_name": live.get("port") or "MacBook USB (/dev/cu.usbmodem* · 2886:0062)",
+            "host_name": live.get("port") or f"MacBook USB (/dev/cu.usbmodem* · {vid_pid})",
             "download_url": dl,
             "webserial_baud": 115200,
             "bridge_cmd": ".venv/bin/python -m src.bridge.mac_xiao_bridge",
-            "upload": "Arduino C++ (.ino) + PlatformIO firmware ready for XIAO MG24 Sense.",
+            "upload": f"Arduino C++ (.ino) + PlatformIO firmware ready for {profile['name']}.",
             "boot": "Flash via Arduino IDE / PlatformIO bundle or connect WebSerial @ 115200 baud.",
         }
 

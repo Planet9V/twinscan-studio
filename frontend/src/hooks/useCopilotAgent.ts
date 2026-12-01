@@ -8,6 +8,7 @@ import {
   runProjectVisualReview,
   runProjectWebResearch,
   type CopilotToolStep,
+  type DesignBlueprint,
   type HardwareResearchReport,
   type MicrobitAccessorySpec,
   type MicrobitProject,
@@ -50,6 +51,7 @@ export function useCopilotAgent({
   const [researchReport, setResearchReport] = useState<HardwareResearchReport | null>(null);
   const [researchBusy, setResearchBusy] = useState(false);
   const [addingResearchedKey, setAddingResearchedKey] = useState<string | null>(null);
+  const [pendingDesignBlueprint, setPendingDesignBlueprint] = useState<DesignBlueprint | null>(null);
 
   useEffect(() => {
     let active = true;
@@ -97,6 +99,9 @@ export function useCopilotAgent({
         }
         if (res.research_report) {
           setResearchReport(res.research_report);
+        }
+        if (res.design_blueprint) {
+          setPendingDesignBlueprint(res.design_blueprint);
         }
         onProjectUpdated(
           res.project,
@@ -237,6 +242,8 @@ export function useCopilotAgent({
     setResearchReport,
     researchBusy,
     addingResearchedKey,
+    pendingDesignBlueprint,
+    setPendingDesignBlueprint,
     sendMessage,
     runDirectResearch,
     addResearchedPart,

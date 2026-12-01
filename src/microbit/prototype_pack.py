@@ -22,17 +22,49 @@ from xml.sax.saxutils import escape as _xml_escape
 
 from src.microbit import cad_kernel
 from src.microbit.cad_kernel import _export_3mf_bytes, evaluate_cad_document, sanitize_cad_document
-from src.microbit.catalog import ACCESSORY_BY_ID, BOARD_PROFILES
+from src.microbit.catalog import ACCESSORY_BY_ID, BOARD_PROFILES, XIAO_BOARD_IDS
 from src.microbit.print_materials import HEAT_SET_INSERTS, get_material
 
 # Grounded electrical current & unit-cost reference profiles (explicit basis tag!)
 _BOARD_POWER_AND_COST: Dict[str, Dict[str, Any]] = {
+    "xiao_esp32s3": {
+        "normal_ma": 45,
+        "peak_ma": 190,
+        "rail_3v3_max_ma": 700,
+        "rail_5v_max_ma": 500,
+        "unit_cost_usd": 7.50,
+        "basis": "spec",
+    },
+    "xiao_esp32s3_sense": {
+        "normal_ma": 65,
+        "peak_ma": 240,
+        "rail_3v3_max_ma": 700,
+        "rail_5v_max_ma": 500,
+        "unit_cost_usd": 13.99,
+        "basis": "spec",
+    },
     "xiao_mg24_sense": {
         "normal_ma": 22,
         "peak_ma": 65,
         "rail_3v3_max_ma": 500,
         "rail_5v_max_ma": 500,
-        "unit_cost_usd": 13.90,
+        "unit_cost_usd": 9.16,
+        "basis": "spec",
+    },
+    "xiao_nrf52840": {
+        "normal_ma": 12,
+        "peak_ma": 45,
+        "rail_3v3_max_ma": 500,
+        "rail_5v_max_ma": 500,
+        "unit_cost_usd": 9.90,
+        "basis": "spec",
+    },
+    "esp32_cam_ov2640": {
+        "normal_ma": 110,
+        "peak_ma": 310,
+        "rail_3v3_max_ma": 500,
+        "rail_5v_max_ma": 1000,
+        "unit_cost_usd": 7.99,
         "basis": "spec",
     },
     "microbit_v2": {
@@ -101,6 +133,20 @@ _ACCESSORY_POWER_AND_COST: Dict[str, Dict[str, Any]] = {
     "battery_18650_holder": {"rail": "5.0V", "normal_ma": 0, "peak_ma": 0, "unit_cost_usd": 8.50, "basis": "spec"},
     "aaa_2x_pack": {"rail": "3.3V", "normal_ma": 0, "peak_ma": 0, "unit_cost_usd": 3.50, "basis": "spec"},
     "usbc_pd_5v_breakout": {"rail": "5.0V", "normal_ma": 0, "peak_ma": 0, "unit_cost_usd": 4.95, "basis": "spec"},
+    "noyito_lsm6ds3_imu": {"rail": "3.3V", "normal_ma": 2, "peak_ma": 5, "unit_cost_usd": 5.50, "basis": "spec"},
+    "lsm6ds3tr_c_qwiic_imu": {"rail": "3.3V", "normal_ma": 2, "peak_ma": 5, "unit_cost_usd": 6.95, "basis": "spec"},
+    "nulllab_ns4168_i2s_amp_spk": {"rail": "5.0V", "normal_ma": 35, "peak_ma": 180, "unit_cost_usd": 6.49, "basis": "spec"},
+    "dfplayer_pro_128mb": {"rail": "5.0V", "normal_ma": 30, "peak_ma": 150, "unit_cost_usd": 7.90, "basis": "spec"},
+    "seeed_xiao_round_display": {"rail": "3.3V", "normal_ma": 28, "peak_ma": 65, "unit_cost_usd": 18.00, "basis": "spec"},
+    "meccanixity_fsr408_strip": {"rail": "3.3V", "normal_ma": 1, "peak_ma": 2, "unit_cost_usd": 4.30, "basis": "spec"},
+    "meccanixity_20mm_05w_spk": {"rail": "3.3V", "normal_ma": 0, "peak_ma": 0, "unit_cost_usd": 1.80, "basis": "spec"},
+    "qteatak_2xcr2032_switch_holder": {"rail": "3.3V", "normal_ma": 0, "peak_ma": 0, "unit_cost_usd": 1.99, "basis": "spec"},
+    "qwork_braided_steel_cable": {"rail": "3.3V", "normal_ma": 0, "peak_ma": 0, "unit_cost_usd": 0.95, "basis": "spec"},
+    "resistor_10k_fsr_divider": {"rail": "3.3V", "normal_ma": 0, "peak_ma": 0, "unit_cost_usd": 0.08, "basis": "spec"},
+    "eastbull_microsd_32gb": {"rail": "3.3V", "normal_ma": 0, "peak_ma": 0, "unit_cost_usd": 3.50, "basis": "spec"},
+    "geeekpi_35_touch_rpi": {"rail": "5.0V", "normal_ma": 95, "peak_ma": 160, "unit_cost_usd": 21.99, "basis": "spec"},
+    "miuzei_rpi4_case_psu": {"rail": "5.0V", "normal_ma": 0, "peak_ma": 0, "unit_cost_usd": 15.99, "basis": "spec"},
+    "anker_usbc_7in1_hub": {"rail": "5.0V", "normal_ma": 0, "peak_ma": 0, "unit_cost_usd": 24.99, "basis": "spec"},
 }
 
 _KNOWN_BATTERY_MAH: Dict[str, Tuple[str, int]] = {
@@ -152,11 +198,20 @@ def compute_power_budget(
             battery_mah += mah_val
             battery_names.append(str(att.get("label") or spec.get("name") or fallback_name))
 
-        default_draw = (
-            {"rail": "5.0V", "normal_ma": 0, "peak_ma": 0, "unit_cost_usd": 5.0, "basis": "spec"}
-            if spec.get("category") == "power" or acc_id in _KNOWN_BATTERY_MAH
-            else {"rail": "3.3V", "normal_ma": 15, "peak_ma": 40, "unit_cost_usd": 5.0, "basis": "estimate"}
-        )
+        spec_ma = spec.get("current_ma")
+        if spec.get("category") in {"power", "mechanical"} or acc_id in _KNOWN_BATTERY_MAH:
+            default_draw = {"rail": "5.0V" if spec.get("requires_5v") else "3.3V", "normal_ma": 0, "peak_ma": 0, "unit_cost_usd": float(spec.get("unit_cost_usd") or 2.0), "basis": "spec"}
+        elif spec_ma is not None:
+            peak_v = max(1, int(round(float(spec_ma))))
+            default_draw = {
+                "rail": "5.0V" if spec.get("requires_5v") else "3.3V",
+                "normal_ma": max(1, int(round(peak_v * 0.45))),
+                "peak_ma": peak_v,
+                "unit_cost_usd": float(spec.get("unit_cost_usd") or 5.0),
+                "basis": "spec",
+            }
+        else:
+            default_draw = {"rail": "3.3V", "normal_ma": 15, "peak_ma": 40, "unit_cost_usd": 5.0, "basis": "estimate"}
         meta = _ACCESSORY_POWER_AND_COST.get(acc_id, default_draw)
         rail = str(meta["rail"])
         n_ma = int(meta["normal_ma"])
@@ -314,7 +369,12 @@ def compute_engineering_bom(
         spec = ACCESSORY_BY_ID.get(aid)
         if not spec:
             continue
-        pmeta = _ACCESSORY_POWER_AND_COST.get(aid, {"unit_cost_usd": 5.0, "basis": "estimate"})
+        spec_cost = spec.get("unit_cost_usd")
+        fallback_cost = float(spec_cost) if spec_cost is not None else 5.0
+        pmeta = _ACCESSORY_POWER_AND_COST.get(
+            aid,
+            {"unit_cost_usd": fallback_cost, "basis": "spec" if spec_cost is not None else "estimate"},
+        )
         u_cost = float(pmeta["unit_cost_usd"])
         items.append(
             {
@@ -776,7 +836,7 @@ def build_prototype_release_zip(project: Dict[str, Any]) -> Tuple[bytes, str]:
     with zipfile.ZipFile(zbuf, "w", compression=zipfile.ZIP_DEFLATED) as zf:
         zf.writestr("BOM/bom.csv", bom_buf.getvalue())
         zf.writestr("Electronics/wire_cut_list.csv", wire_buf.getvalue())
-        fw_ext = "ino" if board_id == "xiao_mg24_sense" else "py"
+        fw_ext = "ino" if board_id in XIAO_BOARD_IDS else "py"
         zf.writestr(f"Electronics/firmware.{fw_ext}", str(project.get("code") or "// Firmware\n"))
         zf.writestr("Documentation/ASSEMBLY_AND_BRINGUP.md", guide_md)
         zf.writestr("Documentation/mounting_template_1to1.svg", template_svg)

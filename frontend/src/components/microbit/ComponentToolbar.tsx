@@ -141,6 +141,107 @@ export function HardwarePartSvgIcon({
           <path d="M43 14L38 22H42L39 30L46 21H42L43 14Z" fill="#facc15" />
         </svg>
       );
+    case "imu_breakout":
+      return (
+        <svg viewBox="0 0 64 44" className={className} fill="none">
+          <rect x="10" y="9" width="44" height="26" rx="4" fill="#1e1b4b" stroke={color} strokeWidth="2" />
+          <circle cx="16" cy="15" r="2.2" fill="#facc15" />
+          <circle cx="48" cy="15" r="2.2" fill="#facc15" />
+          <rect x="25" y="16" width="14" height="12" rx="2" fill="#0f172a" stroke="#a78bfa" strokeWidth="1.5" />
+          <path d="M20 30L32 22L44 30" stroke="#38bdf8" strokeWidth="1.5" strokeLinecap="round" />
+          <circle cx="32" cy="12" r="2" fill="#22d3ee" />
+        </svg>
+      );
+    case "audio_amp":
+      return (
+        <svg viewBox="0 0 64 44" className={className} fill="none">
+          <rect x="6" y="11" width="32" height="22" rx="3" fill="#0f172a" stroke={color} strokeWidth="2" />
+          <rect x="14" y="17" width="14" height="10" rx="1.5" fill="#1e293b" stroke="#38bdf8" strokeWidth="1.3" />
+          <path d="M38 22H44" stroke="#f97316" strokeWidth="2" />
+          <circle cx="51" cy="22" r="9" fill="#0f172a" stroke="#f97316" strokeWidth="2" />
+          <circle cx="51" cy="22" r="3.5" fill="#f97316" fillOpacity="0.55" />
+        </svg>
+      );
+    case "voice_module":
+      return (
+        <svg viewBox="0 0 64 44" className={className} fill="none">
+          <rect x="10" y="6" width="44" height="32" rx="4" fill="#0f172a" stroke={color} strokeWidth="2" />
+          <rect x="23" y="4" width="18" height="6" rx="1.5" fill="#94a3b8" />
+          <rect x="22" y="15" width="20" height="14" rx="2" fill="#1e293b" stroke="#f59e0b" strokeWidth="1.4" />
+          <path d="M16 28V16M48 28V16" stroke="#facc15" strokeWidth="1.8" strokeDasharray="3 2" />
+        </svg>
+      );
+    case "round_display":
+      return (
+        <svg viewBox="0 0 64 44" className={className} fill="none">
+          <circle cx="32" cy="22" r="17" fill="#090d16" stroke={color} strokeWidth="2" />
+          <circle cx="32" cy="22" r="12" fill="#020617" stroke="#22d3ee" strokeWidth="1.6" />
+          <path d="M27 17H37M25 22H39M28 27H36" stroke="#38bdf8" strokeWidth="1.8" strokeLinecap="round" />
+        </svg>
+      );
+    case "fsr_strip":
+      return (
+        <svg viewBox="0 0 64 44" className={className} fill="none">
+          <rect x="6" y="14" width="52" height="16" rx="3" fill="#1e293b" stroke={color} strokeWidth="2" />
+          <rect x="16" y="17" width="34" height="10" rx="1.5" fill="#d97706" fillOpacity="0.4" stroke="#f59e0b" strokeWidth="1.3" />
+          <rect x="8" y="18" width="5" height="3" fill="#facc15" />
+          <rect x="8" y="23" width="5" height="3" fill="#facc15" />
+        </svg>
+      );
+    case "coin_cell_holder":
+      return (
+        <svg viewBox="0 0 64 44" className={className} fill="none">
+          <rect x="6" y="9" width="52" height="26" rx="4" fill="#0f172a" stroke={color} strokeWidth="2" />
+          <circle cx="22" cy="22" r="8.5" fill="#e2e8f0" stroke="#64748b" strokeWidth="1.5" />
+          <circle cx="42" cy="22" r="8.5" fill="#e2e8f0" stroke="#64748b" strokeWidth="1.5" />
+          <line x1="18" y1="22" x2="26" y2="22" stroke="#0f172a" strokeWidth="1.6" />
+          <line x1="22" y1="18" x2="22" y2="26" stroke="#0f172a" strokeWidth="1.6" />
+        </svg>
+      );
+    case "cable_loop":
+      return (
+        <svg viewBox="0 0 64 44" className={className} fill="none">
+          <circle cx="34" cy="22" r="14" stroke="#cbd5e1" strokeWidth="3" strokeDasharray="3 1" />
+          <rect x="13" y="18" width="12" height="8" rx="2" fill="#475569" stroke={color} strokeWidth="1.6" />
+        </svg>
+      );
+    case "resistor_10k":
+      return (
+        <svg viewBox="0 0 64 44" className={className} fill="none">
+          <line x1="4" y1="22" x2="60" y2="22" stroke="#cbd5e1" strokeWidth="2.2" />
+          <rect x="18" y="14" width="28" height="16" rx="6" fill="#d97706" stroke={color} strokeWidth="1.6" />
+          <rect x="23" y="14" width="3" height="16" fill="#78350f" />
+          <rect x="29" y="14" width="3" height="16" fill="#0f172a" />
+          <rect x="35" y="14" width="3" height="16" fill="#f97316" />
+          <rect x="40" y="14" width="2.5" height="16" fill="#facc15" />
+        </svg>
+      );
+    case "microsd":
+      return (
+        <svg viewBox="0 0 64 44" className={className} fill="none">
+          <path d="M18 7H46V37H18V20L15 17V12L18 9V7Z" fill="#0f172a" stroke={color} strokeWidth="2" />
+          <rect x="24" y="14" width="16" height="8" rx="1" fill="#dc2626" />
+          <rect x="24" y="25" width="16" height="6" rx="1" fill="#334155" />
+        </svg>
+      );
+    case "rpi_touch_35":
+      return (
+        <svg viewBox="0 0 64 44" className={className} fill="none">
+          <rect x="6" y="6" width="52" height="32" rx="4" fill="#0f172a" stroke={color} strokeWidth="2" />
+          <rect x="11" y="10" width="42" height="24" rx="2" fill="#020617" stroke="#38bdf8" strokeWidth="1.5" />
+          <circle cx="32" cy="22" r="5" stroke="#22d3ee" strokeWidth="1.5" />
+        </svg>
+      );
+    case "usb_hub":
+      return (
+        <svg viewBox="0 0 64 44" className={className} fill="none">
+          <rect x="14" y="12" width="44" height="20" rx="4" fill="#334155" stroke={color} strokeWidth="2" />
+          <path d="M4 22H14" stroke="#94a3b8" strokeWidth="3" />
+          <rect x="21" y="18" width="7" height="8" rx="1" fill="#0ea5e9" />
+          <rect x="31" y="18" width="7" height="8" rx="1" fill="#0ea5e9" />
+          <rect x="41" y="18" width="11" height="8" rx="1" fill="#475569" />
+        </svg>
+      );
     default:
       return (
         <svg viewBox="0 0 64 44" className={className} fill="none">
@@ -183,6 +284,7 @@ interface ComponentToolbarProps {
 
 const CATEGORIES = [
   { id: "all", label: "All" },
+  { id: "on_hand", label: "On Hand" },
   { id: "hiwonder_kit", label: "Hiwonder Kit" },
   { id: "sensor", label: "Sensors" },
   { id: "robotics", label: "Robotics" },
@@ -230,7 +332,8 @@ export function ComponentToolbar({
   const filtered = useMemo(() => {
     const q = search.trim().toLowerCase();
     return accessories.filter((a) => {
-      if (category !== "all" && a.category !== category) return false;
+      if (category === "on_hand" && !a.in_stock) return false;
+      if (category !== "all" && category !== "on_hand" && a.category !== category) return false;
       if (!q) return true;
       return (
         a.name.toLowerCase().includes(q) ||
@@ -498,6 +601,17 @@ export function ComponentToolbar({
                             {acc.requires_5v ? "5V" : "3.3V"}
                           </Badge>
                           {acc.protocol && <Badge variant="sky">{acc.protocol}</Badge>}
+                          {acc.in_stock && (
+                            <Badge
+                              variant="neutral"
+                              className="border-emerald-500/40 bg-emerald-950/70 text-emerald-300"
+                            >
+                              On hand{acc.on_hand_qty && acc.on_hand_qty > 1 ? ` ×${acc.on_hand_qty}` : ""}
+                            </Badge>
+                          )}
+                          {!acc.in_stock && acc.order_status && (
+                            <Badge variant="amber">{acc.order_status}</Badge>
+                          )}
                         </div>
                         <div className="flex items-center gap-1">
                           {acc.custom && onDeleteCustomPart && (

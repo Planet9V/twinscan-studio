@@ -569,26 +569,41 @@ def _recommended_pin_for_spec(board_id: str, spec: Dict[str, Any]) -> str:
 
     if "i2c" in proto:
         return {
+            "xiao_esp32s3": "D4",
+            "xiao_esp32s3_sense": "D4",
             "xiao_mg24_sense": "D4",
+            "xiao_nrf52840": "D4",
+            "esp32_cam_ov2640": "IO14",
             "microbit_v2": "P19",
             "puppypi_pro": "I2C_1",
         }.get(board_id, "GPIO2")
     if "uart" in proto:
         return {
+            "xiao_esp32s3": "D6",
+            "xiao_esp32s3_sense": "D6",
             "xiao_mg24_sense": "D6",
+            "xiao_nrf52840": "D6",
+            "esp32_cam_ov2640": "U0T",
             "microbit_v2": "P8",
             "puppypi_pro": "IO_1",
         }.get(board_id, "GPIO17")
     if "spi" in proto:
         return {
+            "xiao_esp32s3": "D8",
+            "xiao_esp32s3_sense": "D8",
             "xiao_mg24_sense": "D8",
+            "xiao_nrf52840": "D8",
             "microbit_v2": "P13",
             "puppypi_pro": "IO_1",
         }.get(board_id, "GPIO23")
     if cat == "power":
         return "3V3" if board.get("has_5v_rail") and not spec.get("requires_5v") else ("5V" if board.get("has_5v_rail") else "3V")
     return {
+        "xiao_esp32s3": "D10" if "pwm" in proto or cat == "actuator" else "D0",
+        "xiao_esp32s3_sense": "D10" if "pwm" in proto or cat == "actuator" else "D0",
         "xiao_mg24_sense": "D10" if "pwm" in proto or cat == "actuator" else "D0",
+        "xiao_nrf52840": "D10" if "pwm" in proto or cat == "actuator" else "D0",
+        "esp32_cam_ov2640": "IO4" if "pwm" in proto or cat == "actuator" else "IO12",
         "microbit_v2": "P0",
         "puppypi_pro": "IO_2",
     }.get(board_id, "GPIO18" if "pwm" in proto or cat == "actuator" else "GPIO17")
@@ -661,10 +676,11 @@ def _build_board_code_example(board_id: str, spec: Dict[str, Any], query: str) -
     name = spec.get("name") or query
     pin = spec.get("recommended_pin") or _recommended_pin_for_spec(board_id, spec)
 
-    if board_id == "xiao_mg24_sense":
+    if board_id in {"xiao_mg24_sense", "xiao_esp32s3", "xiao_esp32s3_sense", "xiao_nrf52840", "esp32_cam_ov2640"}:
+        board_label = board.get("name") or "Seeed Studio XIAO"
         if "i2c" in proto:
             code = (
-                f"// {name} on Seeed Studio XIAO MG24 Sense (D4=SDA, D5=SCL, I2C {addr})\n"
+                f"// {name} on {board_label} (D4=SDA, D5=SCL, I2C {addr})\n"
                 "#include <Wire.h>\n\n"
                 "void setup() {\n"
                 "  Serial.begin(115200);\n"
@@ -680,7 +696,7 @@ def _build_board_code_example(board_id: str, spec: Dict[str, Any], query: str) -
             )
         else:
             code = (
-                f"// {name} on Seeed Studio XIAO MG24 Sense ({pin})\n"
+                f"// {name} on {board_label} ({pin})\n"
                 f"const int MODULE_PIN = {pin};\n"
                 "void setup() {\n"
                 "  Serial.begin(115200);\n"

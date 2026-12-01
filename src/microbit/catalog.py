@@ -70,11 +70,86 @@ XIAO_MG24_PINS: List[Dict[str, Any]] = [
     {"id": "GND", "label": "GND (Common)", "pad_type": "ground", "x_mm": 6.0, "capabilities": ["Common Ground (0V)"], "voltage": "0V", "max_ma": 1000, "notes": "Common ground reference."},
 ]
 
+XIAO_BOARD_IDS: frozenset[str] = frozenset({"xiao_mg24_sense", "xiao_esp32s3", "xiao_nrf52840"})
+XIAO_BOARD_IDS: frozenset[str] = frozenset({"xiao_mg24_sense", "xiao_esp32s3", "xiao_esp32s3_sense", "xiao_nrf52840"})
+
+ESP32_CAM_PINS: List[Dict[str, Any]] = [
+    {"id": "5V", "label": "5V Input (2A min)", "pad_type": "power", "x_mm": -10.5, "capabilities": ["5V Regulated Power In"], "voltage": "5.0V", "max_ma": 2000, "notes": "Connect clean 5V >= 2A supply to prevent OV2640 Wi-Fi camera brownouts."},
+    {"id": "3V3", "label": "3.3V Output Rail", "pad_type": "power", "x_mm": -8.0, "capabilities": ["3.3V Regulated Power Out"], "voltage": "3.3V", "max_ma": 500, "notes": "3.3V sensor logic rail."},
+    {"id": "IO12", "label": "IO12 (HS2_DATA2)", "pad_type": "gpio", "x_mm": -5.5, "capabilities": ["Digital I/O", "PWM", "I2C SDA"], "voltage": "3.3V", "max_ma": 20, "notes": "Boot strapping pin (keep LOW at boot). Safe for general I/O after boot."},
+    {"id": "IO13", "label": "IO13 (HS2_DATA3)", "pad_type": "gpio", "x_mm": -3.0, "capabilities": ["Digital I/O", "Analog ADC", "PWM", "I2C SCL"], "voltage": "3.3V", "max_ma": 20, "notes": "General Digital I/O & ADC2."},
+    {"id": "IO14", "label": "IO14 (HS2_CLK)", "pad_type": "i2c", "x_mm": -0.5, "capabilities": ["Digital I/O", "I2C SDA", "PWM"], "voltage": "3.3V", "max_ma": 20, "notes": "Software I2C SDA (or SD_CLK when microSD unused)."},
+    {"id": "IO15", "label": "IO15 (HS2_CMD)", "pad_type": "i2c", "x_mm": 2.0, "capabilities": ["Digital I/O", "I2C SCL", "PWM"], "voltage": "3.3V", "max_ma": 20, "notes": "Software I2C SCL (or SD_CMD when microSD unused)."},
+    {"id": "IO2", "label": "IO2 (Onboard LED)", "pad_type": "pwm", "x_mm": 4.5, "capabilities": ["Digital I/O", "PWM"], "voltage": "3.3V", "max_ma": 20, "notes": "Boot strapping pin; free PWM/GPIO when SD disabled."},
+    {"id": "IO4", "label": "IO4 (Flash LED)", "pad_type": "pwm", "x_mm": 7.0, "capabilities": ["Digital I/O", "PWM", "High-Power LED"], "voltage": "3.3V", "max_ma": 20, "notes": "Drives onboard bright white camera flash LED."},
+    {"id": "U0T", "label": "U0TX (GPIO1)", "pad_type": "uart", "x_mm": 8.5, "capabilities": ["UART TX", "Digital I/O"], "voltage": "3.3V", "max_ma": 20, "notes": "UART0 TX for USB-TTL programmer / serial telemetry."},
+    {"id": "U0R", "label": "U0RX (GPIO3)", "pad_type": "uart", "x_mm": 10.0, "capabilities": ["UART RX", "Digital I/O"], "voltage": "3.3V", "max_ma": 20, "notes": "UART0 RX for USB-TTL programmer."},
+    {"id": "GND", "label": "GND (Common)", "pad_type": "ground", "x_mm": 12.0, "capabilities": ["Common Ground (0V)"], "voltage": "0V", "max_ma": 2000, "notes": "Common ground reference."},
+]
+
+XIAO_ESP32S3_PINS: List[Dict[str, Any]] = [
+    {"id": "D0", "label": "D0 / A0 (GPIO1)", "pad_type": "pwm", "x_mm": -7.5, "capabilities": ["Digital I/O", "Analog ADC", "Touch", "PWM"], "voltage": "3.3V", "max_ma": 28, "notes": "Left Header Pin 1 — FSR Handle Sensor ADC divider input or On/Off/Volume button."},
+    {"id": "D1", "label": "D1 / A1 (GPIO2 · I2S BCLK)", "pad_type": "gpio", "x_mm": -5.5, "capabilities": ["Digital I/O", "Analog ADC", "PWM", "I2S BCLK"], "voltage": "3.3V", "max_ma": 28, "notes": "Left Header Pin 2 — I2S Bit Clock (MAX98357A BCLK) or Digital I/O."},
+    {"id": "D2", "label": "D2 / A2 (GPIO3 · I2S LRC)", "pad_type": "gpio", "x_mm": -3.5, "capabilities": ["Digital I/O", "Analog ADC", "PWM", "I2S LRC"], "voltage": "3.3V", "max_ma": 28, "notes": "Left Header Pin 3 — I2S Word Select (MAX98357A LRC) or Digital I/O."},
+    {"id": "D3", "label": "D3 / A3 (GPIO4 · I2S DIN)", "pad_type": "pwm", "x_mm": -1.5, "capabilities": ["Digital I/O", "Analog ADC", "PWM", "I2S DIN", "NeoPixel"], "voltage": "3.3V", "max_ma": 28, "notes": "Left Header Pin 4 — I2S Data Out (MAX98357A DIN), PWM, or NeoPixels."},
+    {"id": "D4", "label": "D4 / SDA (GPIO5)", "pad_type": "i2c", "x_mm": 0.5, "capabilities": ["I2C Data (SDA)", "Digital I/O", "Analog ADC"], "voltage": "3.3V", "max_ma": 28, "notes": "Hardware I2C SDA (LSM6DS3 IMU 0x6A, MPU-6050 0x68, AHT10 0x38, OLED 0x3C)."},
+    {"id": "D5", "label": "D5 / SCL (GPIO6)", "pad_type": "i2c", "x_mm": 2.5, "capabilities": ["I2C Clock (SCL)", "Digital I/O", "Analog ADC"], "voltage": "3.3V", "max_ma": 28, "notes": "Hardware I2C SCL — pair with D4 SDA."},
+    {"id": "D6", "label": "D6 / TX (GPIO43)", "pad_type": "uart", "x_mm": 4.2, "capabilities": ["UART TX", "Digital I/O"], "voltage": "3.3V", "max_ma": 28, "notes": "Hardware UART TX (DFPlayer Mini / WT588F02B-8S voice module RX)."},
+    {"id": "D7", "label": "D7 / RX (GPIO44)", "pad_type": "uart", "x_mm": 5.8, "capabilities": ["UART RX", "Digital I/O"], "voltage": "3.3V", "max_ma": 28, "notes": "Hardware UART RX (DFPlayer Mini / WT588F02B-8S TX)."},
+    {"id": "D8", "label": "D8 / SCK (GPIO7)", "pad_type": "gpio", "x_mm": 7.2, "capabilities": ["SPI SCK", "Digital I/O", "PWM"], "voltage": "3.3V", "max_ma": 28, "notes": "Hardware SPI SCK / General GPIO."},
+    {"id": "D9", "label": "D9 / MISO (GPIO8)", "pad_type": "gpio", "x_mm": 7.9, "capabilities": ["SPI MISO", "Digital I/O", "PWM"], "voltage": "3.3V", "max_ma": 28, "notes": "Hardware SPI MISO / General GPIO."},
+    {"id": "D10", "label": "D10 / MOSI (GPIO9)", "pad_type": "pwm", "x_mm": 8.6, "capabilities": ["SPI MOSI", "Hardware PWM", "Servo"], "voltage": "3.3V", "max_ma": 28, "notes": "Right Header PWM / SPI MOSI."},
+    {"id": "3V3", "label": "3V3 Regulated Out (700mA)", "pad_type": "power", "x_mm": -6.0, "capabilities": ["3.3V Regulated Power Out (700mA max)"], "voltage": "3.3V", "max_ma": 700, "notes": "Onboard 3.3V LDO + Li-Po charge-regulated rail for sensors and MAX98357A logic."},
+    {"id": "5V", "label": "5V VBUS / Li-Po Supply", "pad_type": "power", "x_mm": -4.0, "capabilities": ["5V USB-C VBUS / Li-Po Rail"], "voltage": "5.0V", "max_ma": 700, "notes": "USB-C 5V VBUS supply pin & onboard Li-Po battery charge management."},
+    {"id": "GND", "label": "GND (Common)", "pad_type": "ground", "x_mm": 6.0, "capabilities": ["Common Ground (0V)"], "voltage": "0V", "max_ma": 1500, "notes": "Common ground reference."},
+]
+
 BOARD_PROFILES: Dict[str, Dict[str, Any]] = {
+    "xiao_esp32s3": {
+        "id": "xiao_esp32s3",
+        "name": "Seeed Studio XIAO ESP32S3 (Pre-Soldered X004IJNBVP)",
+        "short_name": "XIAO ESP32S3",
+        "sku": "X004IJNBVP",
+        "in_stock": True,
+        "on_hand_qty": 3,
+        "order_status": "Delivered",
+        "category": "mcu",
+        "mcu": "Espressif ESP32-S3R8 Dual-Core LX7 @ 240MHz (8MB Flash, 8MB PSRAM, Pre-Soldered X004IJNBVP)",
+        "logic_v": 3.3,
+        "has_5v_rail": True,
+        "language": "Arduino C++ (.ino)",
+        "deploy_mode": "usb_arduino",
+        "usb_ids": {"vid": "0x303A", "pid": "0x1001", "product": "Seeed Studio XIAO ESP32S3 (X004IJNBVP)"},
+        "pins": XIAO_ESP32S3_PINS,
+        "sensors": ["Built-in Li-Po Charger", "Pre-Soldered 2.54mm Headers", "I2S Audio", "12-bit ADC", "Touch"],
+        "wireless": ["Wi-Fi 2.4 GHz", "Bluetooth 5.0 LE (Mesh/Banter)"],
+    },
+    "xiao_esp32s3_sense": {
+        "id": "xiao_esp32s3_sense",
+        "name": "Seeed Studio XIAO ESP32S3 Sense (Camera + Mic + SD)",
+        "short_name": "XIAO S3 Sense",
+        "in_stock": True,
+        "on_hand_qty": 2,
+        "order_status": "Ordered Nov 26",
+        "category": "mcu",
+        "mcu": "Espressif ESP32-S3R8 @ 240MHz + OV2640 Camera + Digital PDM Mic + microSD Slot",
+        "logic_v": 3.3,
+        "has_5v_rail": True,
+        "language": "Arduino C++ (.ino)",
+        "deploy_mode": "usb_arduino",
+        "usb_ids": {"vid": "0x303A", "pid": "0x1001", "product": "Seeed Studio XIAO ESP32S3 Sense"},
+        "pins": XIAO_ESP32S3_PINS,
+        "sensors": ["OV2640 2MP Camera", "Digital PDM Mic", "microSD Slot", "Li-Po Charger"],
+        "wireless": ["Wi-Fi 2.4 GHz", "Bluetooth 5.0 LE"],
+    },
     "xiao_mg24_sense": {
         "id": "xiao_mg24_sense",
         "name": "Seeed Studio XIAO MG24 Sense",
+        "name": "Seeed Studio XIAO MG24 Sense (3PCS Pack)",
         "short_name": "XIAO MG24",
+        "in_stock": True,
+        "on_hand_qty": 3,
+        "order_status": "Delivered",
         "category": "mcu",
         "mcu": "Silicon Labs EFR32MG24 (ARM Cortex-M33 @ 78MHz, 1.5MB Flash, 256KB RAM)",
         "logic_v": 3.3,
@@ -85,6 +160,46 @@ BOARD_PROFILES: Dict[str, Dict[str, Any]] = {
         "pins": XIAO_MG24_PINS,
         "sensors": ["LSM6DS3TR-C 6-Axis IMU", "Analog MEMS Mic", "CMSIS-DAP Debug", "VBAT Monitor"],
         "wireless": ["Matter / Thread", "Zigbee 3.0", "Bluetooth 5.3 LE", "2.4 GHz"],
+    },
+    "xiao_nrf52840": {
+        "id": "xiao_nrf52840",
+        "name": "Seeed Studio XIAO nRF52840 (Ultra-Low-Power BLE)",
+        "name": "Seeed Studio XIAO nRF52840 Sense (3PCS · IMU + Mic + BLE)",
+        "short_name": "XIAO nRF52840",
+        "in_stock": True,
+        "on_hand_qty": 3,
+        "order_status": "Delivered",
+        "category": "mcu",
+        "mcu": "Nordic nRF52840 ARM Cortex-M4F @ 64MHz (1MB Flash, 256KB RAM, 5uA Deep Sleep)",
+        "mcu": "Nordic nRF52840 ARM Cortex-M4F @ 64MHz + Onboard LSM6DS3TR-C IMU + PDM Mic",
+        "logic_v": 3.3,
+        "has_5v_rail": True,
+        "language": "Arduino C++ (.ino)",
+        "deploy_mode": "usb_arduino",
+        "usb_ids": {"vid": "0x2886", "pid": "0x8044", "product": "Seeed Studio XIAO nRF52840"},
+        "usb_ids": {"vid": "0x2886", "pid": "0x8044", "product": "Seeed Studio XIAO nRF52840 Sense"},
+        "pins": XIAO_MG24_PINS,
+        "sensors": ["Built-in Li-Po Charger", "NFC Antenna Pads", "Ultra-Low-Power Sleep"],
+        "sensors": ["LSM6DS3TR-C 6-Axis IMU", "PDM Mic", "Built-in Li-Po Charger", "NFC Pads"],
+        "wireless": ["Bluetooth 5.0 LE", "NFC"],
+    },
+    "esp32_cam_ov2640": {
+        "id": "esp32_cam_ov2640",
+        "name": "Aideepen ESP32-CAM (OV2640 + 2.4GHz Antenna)",
+        "short_name": "ESP32-CAM",
+        "in_stock": True,
+        "on_hand_qty": 2,
+        "order_status": "Delivered",
+        "category": "mcu",
+        "mcu": "Espressif ESP32-S Dual-Core 240MHz + OV2640 2MP Camera + microSD + External Antenna",
+        "logic_v": 3.3,
+        "has_5v_rail": True,
+        "language": "Arduino C++ (.ino)",
+        "deploy_mode": "usb_arduino",
+        "usb_ids": {"vid": "0x1A86", "pid": "0x7523", "product": "ESP32-CAM CH340/FTDI UART"},
+        "pins": ESP32_CAM_PINS,
+        "sensors": ["OV2640 2MP Camera", "Flash LED (IO4)", "microSD Card Slot", "External IPEX Antenna"],
+        "wireless": ["Wi-Fi 2.4 GHz", "Bluetooth 4.2 BLE"],
     },
     "microbit_v2": {
         "id": "microbit_v2",
@@ -649,6 +764,488 @@ MICROBIT_ACCESSORIES: List[Dict[str, Any]] = [
         "cutout_profile": {"face": "side", "w_mm": 10.0, "h_mm": 4.5},
         "svg_icon_kind": "power",
     },
+    # --- DELIVERED / ON-HAND AMAZON BENCH INVENTORY ---
+    {
+        "id": "noyito_lsm6ds3_imu",
+        "name": "NOYITO LSM6DS3 6-Axis Accel + Gyro",
+        "vendor": "NOYITO / Amazon",
+        "category": "sensor",
+        "in_stock": True,
+        "on_hand_qty": 3,
+        "order_status": "Delivered",
+        "color_hex": "#a855f7",
+        "ic": "ST LSM6DS3 (I2C 0x6A / SPI)",
+        "protocol": "I2C (0x6A)",
+        "i2c_address": "0x6A",
+        "voltage_min_v": 1.8,
+        "voltage_max_v": 3.6,
+        "requires_5v": False,
+        "allowed_signal_pins": ["D4", "P19", "GPIO3", "IO14", "I2C_1", "I2C_2"],
+        "default_pin": "D4",
+        "secondary_pin": "D5",
+        "default_pins_by_board": {
+            "xiao_esp32s3": {"pin": "D4", "secondary_pin": "D5"},
+            "xiao_esp32s3_sense": {"pin": "D4", "secondary_pin": "D5"},
+            "xiao_mg24_sense": {"pin": "D4", "secondary_pin": "D5"},
+            "xiao_nrf52840": {"pin": "D4", "secondary_pin": "D5"},
+            "esp32_cam_ov2640": {"pin": "IO14", "secondary_pin": "IO15"},
+            "microbit_v2": {"pin": "P19", "secondary_pin": "P20"},
+            "rpi5_16gb": {"pin": "GPIO3", "secondary_pin": "GPIO2"},
+        },
+        "needs_power": True,
+        "power_note": "3.3V logic ONLY (1.8V–3.6V max). Pair SDA->D4, SCL->D5 on XIAO.",
+        "how_it_works": "6-DOF IMU measuring +-16g impact/drop spikes, free-fall (<0.3g), orientation & carousel rotation over I2C 0x6A.",
+        "wires": [
+            {"from": "SDA (Yellow)", "to_role": "signal", "color": "#22d3ee"},
+            {"from": "SCL (Blue)", "to_role": "secondary", "color": "#facc15"},
+            {"from": "VCC 3.3V (Red)", "to_role": "3V", "color": "#ef4444"},
+            {"from": "GND (Black)", "to_role": "GND", "color": "#334155"},
+        ],
+        "summary": "Delivered 6-axis IMU (18.5×13.0×3.0 mm, 3.3V I2C 0x6A) for impact & tilt triggers.",
+        "dimensions_mm": [18.5, 13.0, 3.0],
+        "mass_g": 2.0,
+        "mounting_holes_mm": [],
+        "cutout_profile": None,
+        "svg_icon_kind": "imu_breakout",
+        "shape_hint": "imu_breakout",
+    },
+    {
+        "id": "lsm6ds3tr_c_qwiic_imu",
+        "name": "LSM6DS3TR-C Qwiic 6-Axis IMU Breakout",
+        "vendor": "Amazon",
+        "category": "sensor",
+        "in_stock": True,
+        "on_hand_qty": 3,
+        "order_status": "Arriving Dec 15",
+        "color_hex": "#22d3ee",
+        "ic": "LSM6DS3TR-C (I2C 0x6A · STEMMA QT)",
+        "protocol": "I2C (0x6A)",
+        "i2c_address": "0x6A",
+        "voltage_min_v": 3.0,
+        "voltage_max_v": 5.5,
+        "requires_5v": False,
+        "allowed_signal_pins": ["D4", "P19", "GPIO3", "IO14", "I2C_1", "I2C_2"],
+        "default_pin": "D4",
+        "secondary_pin": "D5",
+        "needs_power": True,
+        "power_note": "Onboard 3.3V LDO & dual STEMMA QT / Qwiic JST-SH ports; 3.3V–5V safe.",
+        "how_it_works": "Ultra-low-power (~10uA Wake-on-Motion) 6-axis accelerometer/gyro with hardware tap & free-fall interrupts.",
+        "wires": [
+            {"from": "SDA", "to_role": "signal", "color": "#22d3ee"},
+            {"from": "SCL", "to_role": "secondary", "color": "#facc15"},
+            {"from": "VIN (Red)", "to_role": "3V", "color": "#ef4444"},
+            {"from": "GND (Black)", "to_role": "GND", "color": "#334155"},
+        ],
+        "summary": "STEMMA QT LSM6DS3TR-C IMU (25.4×17.8×4.6 mm, I2C 0x6A, Arriving Dec 15).",
+        "dimensions_mm": [25.4, 17.8, 4.6],
+        "mass_g": 2.4,
+        "mounting_holes_mm": [[-10.2, -6.4, 2.5], [10.2, -6.4, 2.5], [-10.2, 6.4, 2.5], [10.2, 6.4, 2.5]],
+        "cutout_profile": None,
+        "svg_icon_kind": "imu_breakout",
+        "shape_hint": "imu_breakout",
+    },
+    {
+        "id": "nulllab_ns4168_i2s_amp_spk",
+        "name": "NULLLAB NS4168 I2S Amp + 3W Speaker Kit",
+        "vendor": "NULLLAB / Amazon",
+        "category": "audio",
+        "in_stock": True,
+        "on_hand_qty": 4,
+        "order_status": "Delivered",
+        "color_hex": "#3b82f6",
+        "ic": "NS4168 Class-D I2S (2.5W–3W)",
+        "protocol": "I2S Audio",
+        "i2c_address": None,
+        "voltage_min_v": 3.0,
+        "voltage_max_v": 5.5,
+        "requires_5v": False,
+        "allowed_signal_pins": ["D1", "D2", "D3", "GPIO18", "P0"],
+        "default_pin": "D1",
+        "secondary_pin": "D2",
+        "needs_power": True,
+        "power_note": "3.0V–5.5V. Power VCC from VBAT/5V on XIAO ESP32S3 so loud 3W peaks never brown out 3V3 LDO!",
+        "how_it_works": "Filterless NS4168 mono Class-D I2S amplifier (8–96 kHz, anti-clipping) pre-paired via JST to a 3W enclosed speaker.",
+        "wires": [
+            {"from": "BCLK", "to_role": "signal", "color": "#38bdf8"},
+            {"from": "LRCK / WS", "to_role": "secondary", "color": "#a855f7"},
+            {"from": "VCC (5V/BAT)", "to_role": "5V", "color": "#ef4444"},
+            {"from": "GND", "to_role": "GND", "color": "#334155"},
+        ],
+        "summary": "Delivered 2-Pack (×2=4) NS4168 I2S Amp & 3W Cavity Speaker (38.4×22.4×12.0 mm, 3–5.5V).",
+        "dimensions_mm": [38.4, 22.4, 12.0],
+        "mass_g": 16.0,
+        "mounting_holes_mm": [],
+        "cutout_profile": {"face": "top", "w_mm": 28.0, "h_mm": 18.0},
+        "svg_icon_kind": "audio_amp",
+        "shape_hint": "audio_amp",
+        "enclosure_hints": ["acoustic_grille"],
+    },
+    {
+        "id": "dfplayer_pro_128mb",
+        "name": "DFPlayer Pro MP3 [128MB Flash + USB-C]",
+        "vendor": "DFRobot / Amazon",
+        "category": "audio",
+        "in_stock": True,
+        "on_hand_qty": 2,
+        "order_status": "Delivered",
+        "color_hex": "#8b5cf6",
+        "ic": "DFR0768 (128MB Onboard + Dual 3W Amp)",
+        "protocol": "UART Serial",
+        "i2c_address": None,
+        "voltage_min_v": 3.3,
+        "voltage_max_v": 5.0,
+        "requires_5v": False,
+        "allowed_signal_pins": ["D6", "D7", "P8", "P12", "GPIO17", "IO_1"],
+        "default_pin": "D6",
+        "secondary_pin": "D7",
+        "needs_power": True,
+        "power_note": "3.3V–5V; 128MB internal USB-C flash removes microSD card rattle! Add 1kΩ series resistor on RX.",
+        "how_it_works": "Stores MP3/WAV comedy clips in 128MB onboard storage over USB-C and drives dual 3W speakers via UART AT commands.",
+        "wires": [
+            {"from": "RX (via 1kΩ)", "to_role": "signal", "color": "#38bdf8"},
+            {"from": "TX", "to_role": "secondary", "color": "#facc15"},
+            {"from": "VIN (3.3-5V)", "to_role": "5V", "color": "#ef4444"},
+            {"from": "GND", "to_role": "GND", "color": "#334155"},
+        ],
+        "summary": "Delivered (×2) DFRobot DFPlayer Pro 128MB USB-C MP3 module (23.0×24.5×5.5 mm, UART D6/D7).",
+        "dimensions_mm": [23.0, 24.5, 5.5],
+        "mass_g": 4.2,
+        "mounting_holes_mm": [],
+        "cutout_profile": {"face": "side", "w_mm": 10.0, "h_mm": 4.5},
+        "svg_icon_kind": "voice_module",
+        "shape_hint": "voice_module",
+    },
+    {
+        "id": "seeed_xiao_round_display",
+        "name": "Seeed 1.28\" Round Touch Display (XIAO)",
+        "vendor": "Seeed Studio / Amazon",
+        "category": "display",
+        "in_stock": True,
+        "on_hand_qty": 1,
+        "order_status": "Ordered Nov 26",
+        "color_hex": "#0ea5e9",
+        "ic": "GC9A01 (240×240) + FT6236 + PCF8563 RTC",
+        "protocol": "I2C (0x38)",
+        "i2c_address": "0x38",
+        "voltage_min_v": 3.3,
+        "voltage_max_v": 5.0,
+        "requires_5v": False,
+        "allowed_signal_pins": ["D4", "P19", "GPIO3", "I2C_1"],
+        "default_pin": "D4",
+        "secondary_pin": "D5",
+        "needs_power": True,
+        "power_note": "Plug-in XIAO shield w/ onboard microSD, RTC, and 3.7V LiPo charger (JST 1.25). Shares D4/D5 I2C + SPI D8/D10.",
+        "how_it_works": "Circular 240×240 IPS capacitive touch shield that snaps directly onto any Seeed XIAO MCU.",
+        "wires": [
+            {"from": "I2C SDA (Touch/RTC)", "to_role": "signal", "color": "#22d3ee"},
+            {"from": "I2C SCL", "to_role": "secondary", "color": "#facc15"},
+            {"from": "3V3", "to_role": "3V", "color": "#ef4444"},
+            {"from": "GND", "to_role": "GND", "color": "#334155"},
+        ],
+        "summary": "1.28\" 240×240 Round Touch Shield for XIAO w/ microSD + RTC + LiPo charger (39×39×7.2 mm).",
+        "dimensions_mm": [39.0, 39.0, 7.2],
+        "mass_g": 12.0,
+        "mounting_holes_mm": [],
+        "cutout_profile": {"face": "top", "w_mm": 34.0, "h_mm": 34.0},
+        "svg_icon_kind": "round_display",
+        "shape_hint": "round_display",
+        "enclosure_hints": ["button_hole"],
+    },
+    {
+        "id": "meccanixity_fsr408_strip",
+        "name": "MECCANIXITY FSR408 Film Pressure Strip",
+        "vendor": "MECCANIXITY / Amazon",
+        "category": "sensor",
+        "in_stock": True,
+        "on_hand_qty": 3,
+        "order_status": "Ordered Nov 26",
+        "color_hex": "#eab308",
+        "ic": "FSR408 (30g–10kg Force Strip)",
+        "protocol": "Analog ADC",
+        "i2c_address": None,
+        "voltage_min_v": 2.0,
+        "voltage_max_v": 5.0,
+        "requires_5v": False,
+        "allowed_signal_pins": ["D0", "P0", "P1", "P2", "IO_2"],
+        "default_pin": "D0",
+        "secondary_pin": None,
+        "needs_power": True,
+        "power_note": "Wire with 10kΩ pull-down voltage divider to ESP32-S3 ADC1 (D0). Avoid ADC2 when BLE is active!",
+        "how_it_works": "0.35mm thin flexible piezo-resistive strip (~170mm overall length) that drops resistance under luggage-handle grip.",
+        "wires": [
+            {"from": "Sense Divider (D0)", "to_role": "signal", "color": "#eab308"},
+            {"from": "3V3 Excitation", "to_role": "3V", "color": "#ef4444"},
+            {"from": "GND (via 10kΩ)", "to_role": "GND", "color": "#334155"},
+        ],
+        "summary": "Ordered Nov 26 (×3) FSR408 thin pressure strip (46×14×1.8 mm mount / 170mm tail, ADC D0).",
+        "dimensions_mm": [46.0, 14.0, 1.8],
+        "mass_g": 2.5,
+        "mounting_holes_mm": [],
+        "cutout_profile": {"face": "side", "w_mm": 16.0, "h_mm": 2.5},
+        "svg_icon_kind": "fsr_strip",
+        "shape_hint": "fsr_strip",
+        "enclosure_hints": ["ribbon_slot"],
+    },
+    {
+        "id": "meccanixity_20mm_05w_spk",
+        "name": "MECCANIXITY 20mm 8Ω 0.5W Metal Speaker",
+        "vendor": "MECCANIXITY / Amazon",
+        "category": "audio",
+        "in_stock": True,
+        "on_hand_qty": 3,
+        "order_status": "Ordered Nov 26",
+        "color_hex": "#f59e0b",
+        "ic": "20mm 8Ω 0.5W Mini Driver",
+        "protocol": "Audio Out",
+        "i2c_address": None,
+        "voltage_min_v": 2.5,
+        "voltage_max_v": 5.0,
+        "requires_5v": False,
+        "allowed_signal_pins": ["SPK_OUT", "D3", "P0"],
+        "default_pin": "SPK_OUT",
+        "secondary_pin": None,
+        "needs_power": False,
+        "power_note": "Passive 8Ω 0.5W speaker — drive from DFPlayer Pro / WT588F / NS4168 output (not raw GPIO).",
+        "how_it_works": "Slim 20×4.5mm metal-shell speaker pre-wired with 2-pin leads for Unit B Baggage Tag voice prompts.",
+        "wires": [
+            {"from": "SPK+ (Red)", "to_role": "signal", "color": "#f97316"},
+            {"from": "SPK- (Black)", "to_role": "GND", "color": "#334155"},
+        ],
+        "summary": "Ordered Nov 26 (×3) 20mm 8Ω 0.5W thin metal speaker (20.0×20.0×4.5 mm).",
+        "dimensions_mm": [20.0, 20.0, 4.5],
+        "mass_g": 4.0,
+        "mounting_holes_mm": [],
+        "cutout_profile": {"face": "top", "w_mm": 16.0, "h_mm": 16.0},
+        "svg_icon_kind": "speaker",
+        "shape_hint": "speaker_round",
+        "enclosure_hints": ["acoustic_grille"],
+    },
+    {
+        "id": "qteatak_2xcr2032_switch_holder",
+        "name": "QTEATAK 2×CR2032 Holder w/ Switch",
+        "vendor": "QTEATAK / Amazon",
+        "category": "power",
+        "in_stock": True,
+        "on_hand_qty": 12,
+        "order_status": "Delivered",
+        "color_hex": "#64748b",
+        "ic": "2×CR2032 Box w/ Slide Switch (0.14g Li)",
+        "protocol": "Power",
+        "i2c_address": None,
+        "voltage_min_v": 3.0,
+        "voltage_max_v": 6.0,
+        "battery_mah": 450,
+        "battery_v": 3.0,
+        "requires_5v": False,
+        "allowed_signal_pins": ["3V3", "3V", "5V", "GND"],
+        "default_pin": "3V3",
+        "secondary_pin": None,
+        "needs_power": False,
+        "power_note": "CRITICAL SAFETY CHECK: Stock 2×CR2032 holders wire cells in 6V series — route through a 3.3V LDO or rewire in 3.0V parallel for XIAO! Enforce UL 4200A M2 case screw.",
+        "how_it_works": "Enclosed coin-cell sled with slide switch and 150mm leads (56×23.5×5.5 mm). 0.14g Li-metal meets IATA ≤0.3g checked-bag limit.",
+        "wires": [
+            {"from": "VCC (Regulate 3.3V)", "to_role": "3V", "color": "#ef4444"},
+            {"from": "GND (Black)", "to_role": "GND", "color": "#334155"},
+        ],
+        "summary": "Delivered 6-Pack (×2=12) QTEATAK 2×CR2032 Holder w/ Switch (56.0×23.5×5.5 mm · Check 6V/3V wiring!).",
+        "dimensions_mm": [56.0, 23.5, 5.5],
+        "mass_g": 11.0,
+        "mounting_holes_mm": [],
+        "cutout_profile": None,
+        "svg_icon_kind": "coin_cell_holder",
+        "shape_hint": "coin_cell_holder",
+        "enclosure_hints": ["ul4200a_m2_screw"],
+    },
+    {
+        "id": "qwork_braided_steel_cable",
+        "name": "QWORK 2mm Steel Braided Tag Cable",
+        "vendor": "QWORK / Amazon",
+        "category": "mechanical",
+        "in_stock": True,
+        "on_hand_qty": 10,
+        "order_status": "Delivered",
+        "color_hex": "#94a3b8",
+        "ic": "2mm Stainless Barrel-Lock Cable",
+        "protocol": "Mechanical",
+        "i2c_address": None,
+        "voltage_min_v": 3.3,
+        "voltage_max_v": 5.0,
+        "requires_5v": False,
+        "allowed_signal_pins": ["MECH", "GND"],
+        "default_pin": "MECH",
+        "secondary_pin": None,
+        "needs_power": False,
+        "power_note": "Passive mechanical anchor — adds a 4.5mm reinforced cable eyelet cutout to 3D enclosures.",
+        "how_it_works": "Twist-barrel 2mm braided stainless cable loop engineered to survive checked baggage handling on Unit B tags.",
+        "wires": [{"from": "Eyelet Anchor", "to_role": "GND", "color": "#94a3b8"}],
+        "summary": "Delivered QWORK 2mm stainless steel luggage tag cable loop (12×10×6 mm anchor, adds case eyelet).",
+        "dimensions_mm": [12.0, 10.0, 6.0],
+        "mass_g": 4.5,
+        "mounting_holes_mm": [],
+        "cutout_profile": {"face": "top", "w_mm": 5.0, "h_mm": 5.0},
+        "svg_icon_kind": "cable_loop",
+        "shape_hint": "cable_loop",
+        "enclosure_hints": ["lanyard_eyelet"],
+    },
+    {
+        "id": "resistor_10k_fsr_divider",
+        "name": "10kΩ 1/2W 1% Resistor Pack + 23AWG Wire",
+        "vendor": "Amazon",
+        "category": "helper",
+        "in_stock": True,
+        "on_hand_qty": 100,
+        "order_status": "Delivered",
+        "color_hex": "#f97316",
+        "ic": "10kΩ Metal-Film Pull-Down",
+        "protocol": "Analog Divider",
+        "i2c_address": None,
+        "voltage_min_v": 1.8,
+        "voltage_max_v": 24.0,
+        "requires_5v": False,
+        "allowed_signal_pins": ["D0", "P0", "MECH"],
+        "default_pin": "MECH",
+        "secondary_pin": None,
+        "needs_power": False,
+        "power_note": "Required pull-down leg for FSR408 handle grip voltage divider (3V3 -> FSR -> D0 -> 10kΩ -> GND).",
+        "how_it_works": "Precision 10kΩ 1/2W 1% resistor for FSR408 analog voltage dividers + 23 AWG copper hookup wire.",
+        "wires": [{"from": "FSR Node", "to_role": "GND", "color": "#f97316"}],
+        "summary": "Delivered 100pcs 10kΩ 1/2W 1% resistors + 23 AWG copper wire for FSR dividers & pull-ups.",
+        "dimensions_mm": [10.0, 4.0, 4.0],
+        "mass_g": 1.0,
+        "mounting_holes_mm": [],
+        "cutout_profile": None,
+        "svg_icon_kind": "resistor_10k",
+        "shape_hint": "pcb",
+    },
+    {
+        "id": "eastbull_microsd_32gb",
+        "name": "EASTBULL 32GB Class 10 MicroSD (10-Pack)",
+        "vendor": "EASTBULL / Amazon",
+        "category": "helper",
+        "in_stock": True,
+        "on_hand_qty": 10,
+        "order_status": "Delivered",
+        "color_hex": "#ef4444",
+        "ic": "32GB UHS-I FAT32 Card",
+        "protocol": "Mechanical",
+        "i2c_address": None,
+        "voltage_min_v": 3.3,
+        "voltage_max_v": 3.3,
+        "requires_5v": False,
+        "allowed_signal_pins": ["MECH"],
+        "default_pin": "MECH",
+        "secondary_pin": None,
+        "needs_power": False,
+        "power_note": "Format FAT32 for XIAO ESP32S3 Sense, ESP32-CAM, Round Display, and DFPlayer audio clip banks.",
+        "how_it_works": "Stores WAV/MP3 comedy voice clips and camera frames across microcontroller & Pi prototypes.",
+        "wires": [{"from": "SD Slot", "to_role": "GND", "color": "#94a3b8"}],
+        "summary": "Delivered 10-Pack 32GB UHS-I Class 10 microSD cards (15.0×11.0×1.0 mm).",
+        "dimensions_mm": [15.0, 11.0, 1.0],
+        "mass_g": 0.5,
+        "mounting_holes_mm": [],
+        "cutout_profile": None,
+        "svg_icon_kind": "microsd",
+        "shape_hint": "pcb",
+    },
+    {
+        "id": "geeekpi_35_touch_rpi",
+        "name": "GeeekPi 3.5\" SPI Touch Screen + Fan Case",
+        "vendor": "GeeekPi / Amazon",
+        "category": "display",
+        "in_stock": True,
+        "on_hand_qty": 1,
+        "order_status": "Delivered",
+        "color_hex": "#06b6d4",
+        "ic": "ILI9486 320×480 SPI + XPT2046 Touch",
+        "protocol": "SPI + Touch",
+        "i2c_address": None,
+        "voltage_min_v": 5.0,
+        "voltage_max_v": 5.0,
+        "requires_5v": True,
+        "allowed_signal_pins": ["GPIO23", "GPIO24", "GPIO17", "GPIO18", "P13"],
+        "default_pin": "GPIO23",
+        "secondary_pin": "GPIO17",
+        "needs_power": True,
+        "power_note": "5V via 40-pin Raspberry Pi GPIO header + cooling fan included.",
+        "how_it_works": "Drops onto Pi 4/5 40-pin GPIO to provide local telemetry touchscreen UI inside ABS bench case.",
+        "wires": [
+            {"from": "SPI SCK/MOSI", "to_role": "signal", "color": "#06b6d4"},
+            {"from": "TP_IRQ", "to_role": "secondary", "color": "#facc15"},
+            {"from": "5V", "to_role": "5V", "color": "#ef4444"},
+            {"from": "GND", "to_role": "GND", "color": "#334155"},
+        ],
+        "summary": "Delivered GeeekPi 3.5\" 320×480 SPI Touchscreen + Case for Raspberry Pi (85.4×55.6×26.0 mm).",
+        "dimensions_mm": [85.4, 55.6, 26.0],
+        "mass_g": 68.0,
+        "mounting_holes_mm": [[-39.0, -24.5, 2.75], [19.0, -24.5, 2.75], [-39.0, 24.5, 2.75], [19.0, 24.5, 2.75]],
+        "cutout_profile": {"face": "top", "w_mm": 73.4, "h_mm": 49.0},
+        "svg_icon_kind": "rpi_touch_35",
+        "shape_hint": "pcb",
+    },
+    {
+        "id": "miuzei_rpi4_case_psu",
+        "name": "Miuzei RPi 4 Case + Fan + 5V 3A USB-C PSU",
+        "vendor": "Miuzei / Amazon",
+        "category": "power",
+        "in_stock": True,
+        "on_hand_qty": 2,
+        "order_status": "Delivered",
+        "color_hex": "#6366f1",
+        "ic": "5V 3A USB-C PSU + Active Cooling Kit",
+        "protocol": "DC Power (5.0V)",
+        "i2c_address": None,
+        "voltage_min_v": 5.0,
+        "voltage_max_v": 5.2,
+        "battery_mah": 0,
+        "requires_5v": False,
+        "allowed_signal_pins": ["5V", "GND"],
+        "default_pin": "5V",
+        "secondary_pin": None,
+        "needs_power": False,
+        "power_note": "Clean 5V 3A bench PSU with inline switch & cooling fan for Raspberry Pi 4B / test rigs.",
+        "how_it_works": "Complete Pi 4 bench housing, heatsinks, cooling fan, and switched 5V 3A power adapter.",
+        "wires": [
+            {"from": "5V USB-C", "to_role": "5V", "color": "#ef4444"},
+            {"from": "GND", "to_role": "GND", "color": "#334155"},
+        ],
+        "summary": "Delivered (×2) Miuzei Raspberry Pi 4 Case + Fan + 5V 3A USB-C PSU (92×63×32 mm).",
+        "dimensions_mm": [92.0, 63.0, 32.0],
+        "mass_g": 85.0,
+        "mounting_holes_mm": [],
+        "cutout_profile": None,
+        "svg_icon_kind": "power",
+        "shape_hint": "pcb",
+    },
+    {
+        "id": "anker_usbc_7in1_hub",
+        "name": "Anker 7-in-1 USB-C Multi-Port Bench Hub",
+        "vendor": "Anker / Amazon",
+        "category": "helper",
+        "in_stock": True,
+        "on_hand_qty": 1,
+        "order_status": "Delivered",
+        "color_hex": "#64748b",
+        "ic": "USB-C PD + 2×USB-A + SD/TF + HDMI",
+        "protocol": "USB Host / SD",
+        "i2c_address": None,
+        "voltage_min_v": 5.0,
+        "voltage_max_v": 20.0,
+        "requires_5v": True,
+        "allowed_signal_pins": ["USB0", "USB_LIDAR", "USB_AI", "MECH"],
+        "default_pin": "MECH",
+        "secondary_pin": None,
+        "needs_power": False,
+        "power_note": "Bench hub for flashing XIAO boards, imaging 32GB microSD cards & Raspberry Pi display testing.",
+        "how_it_works": "7-in-1 aluminum USB-C hub with built-in microSD/SD reader and USB-A ports for simultaneous flashing.",
+        "wires": [{"from": "USB-C Host", "to_role": "GND", "color": "#64748b"}],
+        "summary": "Delivered Anker 7-in-1 USB-C Hub w/ SD/microSD & HDMI for Mac bench flashing (117×53×16 mm).",
+        "dimensions_mm": [117.0, 53.0, 16.0],
+        "mass_g": 72.0,
+        "mounting_holes_mm": [],
+        "cutout_profile": None,
+        "svg_icon_kind": "usb_hub",
+        "shape_hint": "pcb",
+    },
 ]
 
 ACCESSORY_BY_ID: Dict[str, Dict[str, Any]] = {a["id"]: a for a in MICROBIT_ACCESSORIES}
@@ -703,7 +1300,7 @@ def validate_project_wiring(
         and ordered ``wiring_steps``.
     """
     board = BOARD_PROFILES.get(board_id, BOARD_PROFILES["microbit_v2"])
-    shared_bus_pins = {"3V", "3V3", "5V", "GND", "P19", "P20", "GPIO2", "GPIO3", "D4", "D5", "I2C_1", "I2C_2"}
+    shared_bus_pins = {"3V", "3V3", "5V", "BAT+", "GND", "P19", "P20", "GPIO2", "GPIO3", "D4", "D5", "I2C_1", "I2C_2", "SPK_OUT", "MECH"}
     pin_owners: Dict[str, List[str]] = {}
     conflicts: List[str] = []
     warnings: List[str] = []
@@ -723,10 +1320,13 @@ def validate_project_wiring(
         if sec_pin:
             sec_pin = str(sec_pin).upper()
 
-        if sig_pin not in shared_bus_pins:
-            pin_owners.setdefault(sig_pin, []).append(label)
-        if sec_pin and sec_pin not in shared_bus_pins:
-            pin_owners.setdefault(sec_pin, []).append(label)
+        proto_lower = str(spec.get("protocol") or "").lower()
+        is_passive_or_power = spec.get("category") in {"power", "mechanical"} or "audio out" in proto_lower or "speaker" in proto_lower
+        if not is_passive_or_power:
+            if sig_pin not in shared_bus_pins:
+                pin_owners.setdefault(sig_pin, []).append(label)
+            if sec_pin and sec_pin not in shared_bus_pins:
+                pin_owners.setdefault(sec_pin, []).append(label)
 
         # Voltage & 5V safety checks!
         if spec.get("requires_5v") and not board.get("has_5v_rail"):
@@ -742,7 +1342,7 @@ def validate_project_wiring(
         for wire in spec.get("wires", []):
             role = wire["to_role"]
             target_pin = sig_pin if role == "signal" else (sec_pin if role == "secondary" else role)
-            if target_pin == "3V" and board_id in {"rpi5_16gb", "rpi4_8gb", "rpi_zero2w", "universal_pi", "xiao_mg24_sense"}:
+            if target_pin == "3V" and board_id in ({"rpi5_16gb", "rpi4_8gb", "rpi_zero2w", "universal_pi", "esp32_cam_ov2640"} | XIAO_BOARD_IDS):
                 target_pin = "3V3"
             if not target_pin:
                 continue
@@ -773,11 +1373,13 @@ def validate_project_wiring(
 
 def _generate_xiao_mg24_arduino(
     attachments: Sequence[Dict[str, Any]],
-    project_name: str = "XIAO MG24 Prototype",
+    project_name: str = "XIAO Prototype",
+    board_id: str = "xiao_mg24_sense",
 ) -> str:
-    """Generate Arduino C++ (.ino) firmware tailored to Seeed Studio XIAO MG24 Sense."""
+    """Generate Arduino C++ (.ino) firmware tailored to Seeed Studio XIAO family boards."""
+    board_label = (BOARD_PROFILES.get(board_id) or {}).get("name") or "Seeed Studio XIAO"
     lines = [
-        f"// Seeed Studio XIAO MG24 Sense (EFR32MG24) Prototype: {project_name}",
+        f"// {board_label} Prototype: {project_name}",
         "// USB Serial Monitor: 115200 baud (JSON telemetry + attached sensor drivers)",
         "#include <Arduino.h>",
         "#include <Wire.h>",
@@ -792,9 +1394,9 @@ def _generate_xiao_mg24_arduino(
             "void setup() {",
             "  Serial.begin(115200);",
             "  delay(200);",
-            "  Wire.begin(); // D4=SDA, D5=SCL on XIAO MG24",
+            "  Wire.begin(); // D4=SDA, D5=SCL on XIAO family",
             "  pinMode(LED_BUILTIN, OUTPUT);",
-            '  Serial.println("{\\"event\\":\\"boot\\",\\"board\\":\\"xiao_mg24_sense\\",\\"project\\":\\"' + project_name.replace('"', "") + '\\"}");',
+            f'  Serial.println("{{\\"event\\":\\"boot\\",\\"board\\":\\"{board_id}\\",\\"project\\":\\"' + project_name.replace('"', "") + '\\"}");',
             "}",
             "",
             "void loop() {",
@@ -802,11 +1404,11 @@ def _generate_xiao_mg24_arduino(
             "  if (millis() - lastMs >= 250) {",
             "    lastMs = millis();",
             "    digitalWrite(LED_BUILTIN, !digitalRead(LED_BUILTIN));",
-            "    int micRaw = analogRead(A0);",
-            '    Serial.print("{\\"board\\":\\"xiao_mg24_sense\\",\\"uptime_ms\\":");',
+            "    int sensorRaw = analogRead(D0);",
+            f'    Serial.print("{{\\"board\\":\\"{board_id}\\",\\"uptime_ms\\":");',
             "    Serial.print(millis());",
-            '    Serial.print(",\\"mic_raw\\":");',
-            "    Serial.print(micRaw);",
+            '    Serial.print(",\\"a0_raw\\":");',
+            "    Serial.print(sensorRaw);",
             '    Serial.println("}");',
             "  }",
             "}",
@@ -821,8 +1423,8 @@ def generate_prototype_code(
     board_id: str = "microbit_v2",
 ) -> str:
     """Auto-generate ready-to-run board-specific code for all attached accessories."""
-    if board_id == "xiao_mg24_sense":
-        return _generate_xiao_mg24_arduino(attachments, project_name=project_name)
+    if board_id in XIAO_BOARD_IDS or board_id == "esp32_cam_ov2640":
+        return _generate_xiao_mg24_arduino(attachments, project_name=project_name, board_id=board_id)
 
     if board_id in {"rpi5_16gb", "rpi4_8gb", "rpi_zero2w", "universal_pi"}:
         board_label = (BOARD_PROFILES.get(board_id) or {}).get("name") or "Raspberry Pi"
@@ -913,6 +1515,24 @@ def generate_prototype_code(
 # 1:1 Millimeter Mechanical Specs (inspired by Baggage Claims Device Envelope)
 # ---------------------------------------------------------------------------
 _BOARD_MECHANICAL_SPECS: Dict[str, Dict[str, Any]] = {
+    "xiao_esp32s3": {
+        "dimensions_mm": [21.0, 17.8, 11.8],
+        "width_mm": 21.0,
+        "length_mm": 17.8,
+        "pcb_thickness_mm": 1.6,
+        "mass_g": 3.4,
+        "mounting_holes_mm": [[-8.0, -6.5, 2.0], [8.0, -6.5, 2.0], [-8.0, 6.5, 2.0], [8.0, 6.5, 2.0]],
+        "svg_icon_kind": "xiao_esp32s3",
+    },
+    "xiao_esp32s3_sense": {
+        "dimensions_mm": [21.0, 17.8, 15.0],
+        "width_mm": 21.0,
+        "length_mm": 17.8,
+        "pcb_thickness_mm": 1.6,
+        "mass_g": 5.0,
+        "mounting_holes_mm": [[-8.0, -6.5, 2.0], [8.0, -6.5, 2.0], [-8.0, 6.5, 2.0], [8.0, 6.5, 2.0]],
+        "svg_icon_kind": "xiao_esp32s3_sense",
+    },
     "xiao_mg24_sense": {
         "dimensions_mm": [21.0, 17.8, 7.2],
         "width_mm": 21.0,
@@ -921,6 +1541,24 @@ _BOARD_MECHANICAL_SPECS: Dict[str, Dict[str, Any]] = {
         "mass_g": 2.5,
         "mounting_holes_mm": [[-8.0, -6.5, 2.0], [8.0, -6.5, 2.0], [-8.0, 6.5, 2.0], [8.0, 6.5, 2.0]],
         "svg_icon_kind": "xiao_mg24_sense",
+    },
+    "xiao_nrf52840": {
+        "dimensions_mm": [21.0, 17.8, 7.2],
+        "width_mm": 21.0,
+        "length_mm": 17.8,
+        "pcb_thickness_mm": 1.6,
+        "mass_g": 2.6,
+        "mounting_holes_mm": [[-8.0, -6.5, 2.0], [8.0, -6.5, 2.0], [-8.0, 6.5, 2.0], [8.0, 6.5, 2.0]],
+        "svg_icon_kind": "xiao_nrf52840",
+    },
+    "esp32_cam_ov2640": {
+        "dimensions_mm": [40.5, 27.0, 12.0],
+        "width_mm": 40.5,
+        "length_mm": 27.0,
+        "pcb_thickness_mm": 1.6,
+        "mass_g": 10.0,
+        "mounting_holes_mm": [[-17.0, -10.5, 2.5], [17.0, -10.5, 2.5]],
+        "svg_icon_kind": "esp32_cam_ov2640",
     },
     "microbit_v2": {
         "dimensions_mm": [51.6, 42.0, 11.7],
@@ -1074,21 +1712,23 @@ def _populate_board_pin_maps(acc: Dict[str, Any]) -> None:
         for pi_alias in ("rpi4_8gb", "rpi_zero2w", "universal_pi"):
             pins_map.setdefault(pi_alias, dict(pi_pin))
 
-    # Populate Seeed Studio XIAO MG24 Sense defaults by protocol/category
-    if "xiao_mg24_sense" not in pins_map:
-        if cat == "power":
-            x_pin = {"pin": "5V" if acc.get("requires_5v") else "3V3", "secondary_pin": None}
-        elif "i2c" in proto:
-            x_pin = {"pin": "D4", "secondary_pin": "D5"}
-        elif "pwm" in proto or "servo" in proto or "neopixel" in proto:
-            x_pin = {"pin": "D3", "secondary_pin": None}
-        elif "uart" in proto:
-            x_pin = {"pin": "D6", "secondary_pin": "D7"}
-        elif "tm1640" in proto:
-            x_pin = {"pin": "D1", "secondary_pin": "D2"}
-        else:
-            x_pin = {"pin": "D0", "secondary_pin": None}
-        pins_map["xiao_mg24_sense"] = x_pin
+    # Populate Seeed Studio XIAO family defaults by protocol/category
+    if cat == "power":
+        x_pin = {"pin": "5V" if acc.get("requires_5v") else "3V3", "secondary_pin": None}
+    elif "i2c" in proto:
+        x_pin = {"pin": "D4", "secondary_pin": "D5"}
+    elif "i2s" in proto:
+        x_pin = {"pin": "D1", "secondary_pin": "D2"}
+    elif "pwm" in proto or "servo" in proto or "neopixel" in proto:
+        x_pin = {"pin": "D3", "secondary_pin": None}
+    elif "uart" in proto:
+        x_pin = {"pin": "D6", "secondary_pin": "D7"}
+    elif "tm1640" in proto:
+        x_pin = {"pin": "D1", "secondary_pin": "D2"}
+    else:
+        x_pin = {"pin": "D0", "secondary_pin": None}
+    for xid in XIAO_BOARD_IDS:
+        pins_map.setdefault(xid, dict(x_pin))
 
 
 for _acc in MICROBIT_ACCESSORIES:
@@ -1117,7 +1757,7 @@ def _build_custom_spec(payload: Dict[str, Any]) -> Dict[str, Any]:
     slug = re.sub(r"[^a-z0-9]+", "_", raw_name.lower()).strip("_")[:28] or "custom_part"
     part_id = str(payload.get("id") or f"custom_{slug}_{uuid.uuid4().hex[:4]}")
     category = str(payload.get("category") or "sensor").strip().lower()
-    if category not in {"sensor", "actuator", "display", "audio", "power", "helper"}:
+    if category not in {"sensor", "actuator", "display", "audio", "power", "helper", "mechanical"}:
         category = "sensor"
 
     dims = payload.get("dimensions_mm") or [30.0, 22.0, 10.0]
@@ -1136,39 +1776,92 @@ def _build_custom_spec(payload: Dict[str, Any]) -> Dict[str, Any]:
     if not re.match(r"^#[0-9a-fA-F]{6}$", color_hex):
         color_hex = "#14b8a6"
 
-    is_i2c = "i2c" in protocol.lower()
-    is_pwm = "pwm" in protocol.lower()
-    default_pin = "P19" if is_i2c else "P0"
-    secondary_pin = "P20" if is_i2c else None
-    allowed_pins = (
-        ["P19", "GPIO3", "I2C_1", "I2C_2"]
-        if is_i2c
-        else ["P0", "P1", "P2", "P8", "P12", "GPIO17", "GPIO18", "GPIO27", "IO_1", "IO_2"]
-    )
-    wires = (
-        [
+    proto_lower = protocol.lower()
+    is_i2c = "i2c" in proto_lower
+    is_pwm = "pwm" in proto_lower
+    is_i2s = "i2s" in proto_lower
+    is_uart = "uart" in proto_lower
+    is_power = category == "power" or proto_lower == "power"
+    is_mech = category == "mechanical" or proto_lower == "mechanical"
+    is_speaker = "audio out" in proto_lower or "speaker" in proto_lower
+
+    if is_i2c:
+        default_pin, secondary_pin = "P19", "P20"
+        xiao_pin, xiao_sec = "D4", "D5"
+        allowed_pins = ["P19", "D4", "GPIO3", "I2C_1", "I2C_2"]
+        wires = [
             {"from": "SCL", "to_role": "signal", "color": "#facc15"},
             {"from": "SDA", "to_role": "secondary", "color": "#22d3ee"},
             {"from": f"VCC ({voltage_v}V)", "to_role": "5V" if voltage_v >= 4.5 else "3V", "color": "#ef4444"},
             {"from": "GND", "to_role": "GND", "color": "#334155"},
         ]
-        if is_i2c
-        else [
+    elif is_i2s:
+        default_pin, secondary_pin = "P0", "P1"
+        xiao_pin, xiao_sec = "D1", "D2"
+        allowed_pins = ["D1", "D2", "D3", "GPIO18", "P0"]
+        wires = [
+            {"from": "BCLK", "to_role": "signal", "color": "#38bdf8"},
+            {"from": "LRC / WS", "to_role": "secondary", "color": "#a855f7"},
+            {"from": f"VIN ({voltage_v}V)", "to_role": "5V" if voltage_v >= 4.5 else "3V", "color": "#ef4444"},
+            {"from": "GND", "to_role": "GND", "color": "#334155"},
+        ]
+    elif is_uart:
+        default_pin, secondary_pin = "P8", "P12"
+        xiao_pin, xiao_sec = "D6", "D7"
+        allowed_pins = ["D6", "D7", "P8", "P12", "GPIO17", "IO_1"]
+        wires = [
+            {"from": "TX", "to_role": "signal", "color": "#38bdf8"},
+            {"from": "RX", "to_role": "secondary", "color": "#facc15"},
+            {"from": f"VCC ({voltage_v}V)", "to_role": "5V" if voltage_v >= 4.5 else "3V", "color": "#ef4444"},
+            {"from": "GND", "to_role": "GND", "color": "#334155"},
+        ]
+    elif is_power:
+        default_pin, secondary_pin = ("5V" if voltage_v >= 4.5 else "3V"), None
+        xiao_pin, xiao_sec = ("5V" if voltage_v >= 4.5 else "3V3"), None
+        allowed_pins = ["3V3", "5V", "3V", "BAT+"]
+        wires = [
+            {"from": f"+{voltage_v}V", "to_role": "5V" if voltage_v >= 4.5 else "3V", "color": "#ef4444"},
+            {"from": "GND", "to_role": "GND", "color": "#334155"},
+        ]
+    elif is_mech:
+        default_pin, secondary_pin = "MECH", None
+        xiao_pin, xiao_sec = "MECH", None
+        allowed_pins = ["MECH", "GND"]
+        wires = [{"from": "Mount", "to_role": "GND", "color": "#94a3b8"}]
+    elif is_speaker:
+        default_pin, secondary_pin = "P0", None
+        xiao_pin, xiao_sec = "SPK_OUT", None
+        allowed_pins = ["SPK_OUT", "D3", "P0", "GPIO18"]
+        wires = [
+            {"from": "SPK+", "to_role": "signal", "color": "#f97316"},
+            {"from": "SPK-", "to_role": "GND", "color": "#334155"},
+        ]
+    else:
+        default_pin, secondary_pin = "P0", None
+        xiao_pin, xiao_sec = "D0", None
+        allowed_pins = ["P0", "P1", "P2", "P8", "P12", "D0", "D1", "D2", "D3", "D8", "D9", "D10", "GPIO17", "GPIO18", "GPIO27", "IO_1", "IO_2"]
+        wires = [
             {"from": "SIG" if not is_pwm else "PWM", "to_role": "signal", "color": color_hex},
             {"from": f"VCC ({voltage_v}V)", "to_role": "5V" if voltage_v >= 4.5 else "3V", "color": "#ef4444"},
             {"from": "GND", "to_role": "GND", "color": "#334155"},
         ]
-    )
+
+    shape_hint = str(payload.get("shape_hint") or "pcb").strip()[:32]
+    raw_hints = payload.get("enclosure_hints") or []
+    enclosure_hints = [str(h).strip()[:32] for h in raw_hints if str(h).strip()] if isinstance(raw_hints, list) else []
+    vendor_url = str(payload.get("vendor_url") or "").strip()[:300]
+    notes = str(payload.get("notes") or "").strip()[:240]
+    battery_mah = payload.get("battery_mah")
 
     desc = str(payload.get("summary") or f"Custom {protocol} {category} ({w}×{l}×{h} mm, {voltage_v}V, {int(current_ma)}mA)").strip()[:160]
-    return {
+    spec: Dict[str, Any] = {
         "id": part_id,
         "name": raw_name,
-        "vendor": str(payload.get("vendor") or "Custom User Part").strip()[:32],
+        "vendor": str(payload.get("vendor") or "Custom User Part").strip()[:48],
         "category": category,
         "custom": True,
         "color_hex": color_hex,
-        "ic": str(payload.get("ic") or "Custom PCB").strip()[:32],
+        "ic": str(payload.get("ic") or "Custom PCB").strip()[:48],
         "protocol": protocol,
         "i2c_address": str(payload.get("i2c_address")).strip() if payload.get("i2c_address") else None,
         "voltage_min_v": voltage_v,
@@ -1180,7 +1873,9 @@ def _build_custom_spec(payload: Dict[str, Any]) -> Dict[str, Any]:
         "default_pin": default_pin,
         "secondary_pin": secondary_pin,
         "default_pins_by_board": {
-            "xiao_mg24_sense": {"pin": "D4" if is_i2c else "D0", "secondary_pin": "D5" if is_i2c else None},
+            "xiao_esp32s3": {"pin": xiao_pin, "secondary_pin": xiao_sec},
+            "xiao_mg24_sense": {"pin": xiao_pin, "secondary_pin": xiao_sec},
+            "xiao_nrf52840": {"pin": xiao_pin, "secondary_pin": xiao_sec},
             "microbit_v2": {"pin": default_pin, "secondary_pin": secondary_pin},
             "rpi5_16gb": {"pin": "GPIO3" if is_i2c else "GPIO17", "secondary_pin": "GPIO2" if is_i2c else None},
             "rpi4_8gb": {"pin": "GPIO3" if is_i2c else "GPIO17", "secondary_pin": "GPIO2" if is_i2c else None},
@@ -1188,9 +1883,9 @@ def _build_custom_spec(payload: Dict[str, Any]) -> Dict[str, Any]:
             "universal_pi": {"pin": "GPIO3" if is_i2c else "GPIO17", "secondary_pin": "GPIO2" if is_i2c else None},
             "puppypi_pro": {"pin": "I2C_1" if is_i2c else "IO_1", "secondary_pin": None},
         },
-        "needs_power": True,
-        "power_note": f"{voltage_v}V / ~{int(current_ma)} mA custom component.",
-        "how_it_works": desc,
+        "needs_power": not is_mech,
+        "power_note": f"{voltage_v}V / ~{int(current_ma)} mA component.",
+        "how_it_works": notes or desc,
         "wires": wires,
         "summary": desc,
         "dimensions_mm": [w, l, h],
@@ -1202,8 +1897,20 @@ def _build_custom_spec(payload: Dict[str, Any]) -> Dict[str, Any]:
             [round(w * 0.4, 1), round(l * 0.4, 1), 2.5],
         ],
         "cutout_profile": {"face": "top", "w_mm": round(w * 0.8, 1), "h_mm": round(l * 0.8, 1)},
-        "svg_icon_kind": "generic",
+        "svg_icon_kind": shape_hint if shape_hint != "pcb" else "generic",
+        "shape_hint": shape_hint,
+        "enclosure_hints": enclosure_hints,
     }
+    if vendor_url:
+        spec["vendor_url"] = vendor_url
+    if notes:
+        spec["notes"] = notes
+    if battery_mah is not None:
+        try:
+            spec["battery_mah"] = int(float(battery_mah))
+        except (TypeError, ValueError):
+            pass
+    return spec
 
 
 def _save_custom_components_file() -> None:

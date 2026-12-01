@@ -15,15 +15,19 @@ import {
   Cpu,
   Download,
   ExternalLink,
+  FileUp,
   Globe,
   HelpCircle,
+  Layers,
   Layout,
   Loader2,
   Maximize2,
   Minimize2,
   Package,
+  Paperclip,
   Play,
   Plus,
+  Radio,
   Redo2,
   RefreshCw,
   Ruler,
@@ -89,6 +93,7 @@ import {
 } from "@/lib/workspaceLayout";
 import { AgentTraceCard } from "@/components/shared/AgentTraceCard";
 import { CopilotResearchCard } from "@/components/microbit/CopilotResearchCard";
+import { DesignFileImportModal } from "@/components/microbit/DesignFileImportModal";
 import { StepUpApprovalModal } from "@/components/shared/StepUpApprovalModal";
 import { ProactiveFixBanner } from "@/components/shared/ProactiveFixBanner";
 import { useCopilotAgent } from "@/hooks/useCopilotAgent";
@@ -117,6 +122,7 @@ import {
   getPrototypeSummary,
   importCadMeshFile,
   listMicrobitProjects,
+  parseDesignFile,
   readMicrobitSensors,
   runMicrobitSelfTest,
   updateMicrobitProject,
@@ -127,6 +133,7 @@ import {
   type CadDocument,
   type Custom3DShape,
   type CustomShapeKind,
+  type DesignBlueprint,
   type EnclosureConfig,
   type MicrobitAccessorySpec,
   type MicrobitAttachment,
@@ -253,6 +260,10 @@ export function MicrobitLabStudio(): React.JSX.Element {
   const [newProjOpen, setNewProjOpen] = useState(false);
   const [newProjName, setNewProjName] = useState("Smart Desk Prototype");
   const [newProjBoardId, setNewProjBoardId] = useState<BoardId>("xiao_mg24_sense");
+  const [importDesignOpen, setImportDesignOpen] = useState(false);
+  const [importInitialBlueprint, setImportInitialBlueprint] = useState<DesignBlueprint | null>(null);
+  const [familyEconomicsOpen, setFamilyEconomicsOpen] = useState(false);
+  const copilotFileRef = useRef<HTMLInputElement | null>(null);
   const [serialMonitorOn, setSerialMonitorOn] = useState(false);
   const serialPortRef = useRef<{ close?: () => Promise<void> } | null>(null);
   const [dragOverCanvas, setDragOverCanvas] = useState(false);
@@ -462,13 +473,13 @@ export function MicrobitLabStudio(): React.JSX.Element {
           features: project.cad_document.features.map((f) =>
             f.linked_attachment_id === attId
               ? {
-                  ...f,
-                  position_mm: [
-                    Math.round((f.position_mm[0] + dx) * 10) / 10,
-                    Math.round((f.position_mm[1] + dy) * 10) / 10,
-                    f.position_mm[2],
-                  ] as [number, number, number],
-                }
+                ...f,
+                position_mm: [
+                  Math.round((f.position_mm[0] + dx) * 10) / 10,
+                  Math.round((f.position_mm[1] + dy) * 10) / 10,
+                  f.position_mm[2],
+                ] as [number, number, number],
+              }
               : f
           ),
         };
@@ -1043,12 +1054,17 @@ export function MicrobitLabStudio(): React.JSX.Element {
 
     try {
       const port = await nav.serial.requestPort({
-        filters: [{ usbVendorId: 0x2886, usbProductId: 0x0062 }, { usbVendorId: 0x2886 }],
+        filters: [
+          { usbVendorId: 0x303a, usbProductId: 0x1001 },
+          { usbVendorId: 0x303a },
+          { usbVendorId: 0x2886, usbProductId: 0x0062 },
+          { usbVendorId: 0x2886 },
+        ],
       });
       await port.open({ baudRate: 115200 });
       serialPortRef.current = port;
       setSerialMonitorOn(true);
-      setNotice("Connected to XIAO MG24 USB WebSerial @ 115200 baud!");
+      setNotice("Connected to XIAO USB WebSerial @ 115200 baud!");
       setConsoleLog("[WEBSERIAL] Connected @ 115200 baud. Streaming telemetry...\n");
       const reader = port.readable?.getReader();
       if (reader) {
@@ -1095,7 +1111,14 @@ export function MicrobitLabStudio(): React.JSX.Element {
       setConsoleLog(
         `[DEPLOY OK · ${targetName} (${res.deploy_mode || "hw"}) on ${res.host_name || "target"}]\n${res.upload || ""}\n${res.boot || ""}${res.bridge_cmd ? `\nMac Bridge CLI: ${res.bridge_cmd}` : ""}`.trim()
       );
-      if (res.download_url && bid === "xiao_mg24_sense") {
+      if (
+        res.download_url &&
+        (bid === "xiao_mg24_sense" ||
+          bid === "xiao_esp32s3" ||
+          bid === "xiao_esp32s3_sense" ||
+          bid === "xiao_nrf52840" ||
+          bid === "esp32_cam_ov2640")
+      ) {
         setNotice(`Arduino/PlatformIO bundle ready for ${targetName}! Download ZIP or connect WebSerial.`);
       } else {
         setNotice(`Deployed & running live on ${targetName}!`);
@@ -1144,6 +1167,8 @@ export function MicrobitLabStudio(): React.JSX.Element {
     setResearchReport,
     researchBusy,
     addingResearchedKey,
+    pendingDesignBlueprint,
+    setPendingDesignBlueprint,
     sendMessage,
     runDirectResearch,
     addResearchedPart,
@@ -1166,12 +1191,12 @@ export function MicrobitLabStudio(): React.JSX.Element {
         void handleDeploy();
       } else if (clientAction === "refresh_cad") {
         setCadRev((r) => r + 1);
-        void evaluateProjectCad(updatedProj.id).then((ev) => setCadDfm(ev.dfm)).catch(() => {});
-        void getPrototypeSummary(updatedProj.id).then((ps) => setPrototypeSummary(ps)).catch(() => {});
+        void evaluateProjectCad(updatedProj.id).then((ev) => setCadDfm(ev.dfm)).catch(() => { });
+        void getPrototypeSummary(updatedProj.id).then((ps) => setPrototypeSummary(ps)).catch(() => { });
       } else if (clientAction === "download_pack") {
         void handleExportPrototypeZip();
       } else if (clientAction === "refresh_catalog") {
-        void getMicrobitCatalog().then((cat) => setCatalog(cat)).catch(() => {});
+        void getMicrobitCatalog().then((cat) => setCatalog(cat)).catch(() => { });
       }
       const latestRule = updatedProj.sim_rules?.[updatedProj.sim_rules.length - 1];
       if (latestRule?.led_icon) setSimLedIcon(latestRule.led_icon);
@@ -1361,12 +1386,12 @@ export function MicrobitLabStudio(): React.JSX.Element {
             {(researchModels.length
               ? researchModels
               : [
-                  { id: "auto", label: "Auto (Perplexity / OpenRouter / Public Web)" },
-                  { id: "perplexity/sonar-pro", label: "Perplexity: Sonar Pro (OpenRouter)" },
-                  { id: "perplexity/sonar-deep-research", label: "Perplexity: Sonar Deep Research (OpenRouter)" },
-                  { id: "pplx-direct:sonar-pro", label: "Perplexity API Direct: sonar-pro" },
-                  { id: "public_web", label: "Public Web Live Search (No API Key)" },
-                ]
+                { id: "auto", label: "Auto (Perplexity / OpenRouter / Public Web)" },
+                { id: "perplexity/sonar-pro", label: "Perplexity: Sonar Pro (OpenRouter)" },
+                { id: "perplexity/sonar-deep-research", label: "Perplexity: Sonar Deep Research (OpenRouter)" },
+                { id: "pplx-direct:sonar-pro", label: "Perplexity API Direct: sonar-pro" },
+                { id: "public_web", label: "Public Web Live Search (No API Key)" },
+              ]
             ).map((opt) => (
               <option key={opt.id} value={opt.id}>
                 {opt.label}
@@ -1417,6 +1442,42 @@ export function MicrobitLabStudio(): React.JSX.Element {
               }}
               onDismiss={() => setResearchReport(null)}
             />
+            {pendingDesignBlueprint && (
+              <div className="space-y-2 rounded-xl border border-emerald-500/40 bg-emerald-950/20 p-3 text-xs">
+                <div className="flex items-center justify-between gap-2">
+                  <div className="flex items-center gap-1.5 font-semibold text-emerald-300">
+                    <Layers className="h-3.5 w-3.5" />
+                    <span>{pendingDesignBlueprint.family_name}</span>
+                  </div>
+                  <Badge variant="sky" className="text-[9px]">
+                    {pendingDesignBlueprint.units.length} Unit(s)
+                  </Badge>
+                </div>
+                <p className="text-[11px] text-slate-300">
+                  {pendingDesignBlueprint.units.map((u) => `${u.unit_label}: ${u.parts.length} parts`).join(" · ")}
+                </p>
+                <div className="flex items-center gap-1.5">
+                  <Button
+                    size="sm"
+                    onClick={() => {
+                      setImportInitialBlueprint(pendingDesignBlueprint);
+                      setImportDesignOpen(true);
+                    }}
+                    className="h-7 bg-emerald-600 px-2.5 text-[11px] text-white hover:bg-emerald-500 cursor-pointer"
+                  >
+                    Review &amp; Build Units on Canvas
+                  </Button>
+                  <Button
+                    size="sm"
+                    variant="ghost"
+                    onClick={() => setPendingDesignBlueprint(null)}
+                    className="h-7 px-2 text-[11px] text-slate-400 cursor-pointer"
+                  >
+                    Dismiss
+                  </Button>
+                </div>
+              </div>
+            )}
             {(project.chat_history || []).length === 0 ? (
               <div className="space-y-2.5 rounded-xl border border-cyan-500/20 bg-cyan-950/15 p-3 text-xs text-slate-300">
                 <div className="font-semibold text-cyan-300">AI Co-Pilot &amp; Hardware Lab CLI</div>
@@ -1481,12 +1542,46 @@ export function MicrobitLabStudio(): React.JSX.Element {
               }}
               className="flex gap-1.5"
             >
+              <input
+                ref={copilotFileRef}
+                type="file"
+                accept=".md,.txt,.csv,.json,text/markdown,text/plain,text/csv,application/json"
+                className="hidden"
+                onChange={async (e) => {
+                  const f = e.target.files?.[0];
+                  e.target.value = "";
+                  if (!f) return;
+                  setBusy(`Parsing design file ${f.name}...`);
+                  setError(null);
+                  try {
+                    const res = await parseDesignFile(f);
+                    setImportInitialBlueprint(res.blueprint);
+                    setImportDesignOpen(true);
+                    setNotice(`Parsed ${res.blueprint.units.length} unit(s) from ${f.name}`);
+                  } catch (err) {
+                    setError(err instanceof Error ? err.message : "Failed parsing design file.");
+                  } finally {
+                    setBusy(null);
+                  }
+                }}
+              />
               <Input
                 value={chatInput}
                 onChange={(e) => setChatInput(e.target.value)}
-                placeholder="> /research <module/URL>, /research-add, /wire or ask..."
+                placeholder="> /research, /import-design, paste BOM or upload..."
                 className="h-9 bg-slate-900 font-mono text-xs"
               />
+              <Button
+                type="button"
+                size="sm"
+                variant="outline"
+                disabled={chatBusy || researchBusy}
+                onClick={() => copilotFileRef.current?.click()}
+                title="Upload Full Design Spec (.md, .txt, .csv, .json)"
+                className="h-9 border-emerald-500/40 px-2.5 text-emerald-200 hover:bg-emerald-950/60 cursor-pointer"
+              >
+                <Paperclip className="h-3.5 w-3.5" />
+              </Button>
               <Button
                 type="button"
                 size="sm"
@@ -1544,7 +1639,11 @@ export function MicrobitLabStudio(): React.JSX.Element {
             <div className="mb-1 text-[10px] font-semibold uppercase tracking-wider text-slate-400">
               Hardware Console (
               {hwStatus?.serial_port ||
-                (activeBoardId === "xiao_mg24_sense"
+                (activeBoardId === "xiao_mg24_sense" ||
+                  activeBoardId === "xiao_esp32s3" ||
+                  activeBoardId === "xiao_esp32s3_sense" ||
+                  activeBoardId === "xiao_nrf52840" ||
+                  activeBoardId === "esp32_cam_ov2640"
                   ? "/dev/cu.usbmodem* · 115200"
                   : activeBoardProfile.deploy_mode || "/dev/ttyACM0")}
               )
@@ -1867,27 +1966,27 @@ export function MicrobitLabStudio(): React.JSX.Element {
     const meta =
       id === "parts"
         ? {
-            title: "Parts & Sensors",
-            badge: `${project.attachments.length} on board`,
-            icon: <Cable className="h-3.5 w-3.5 text-eigenia-orange" />,
-            canSwap: true,
-            body: renderPartsBody(),
-          }
+          title: "Parts & Sensors",
+          badge: `${project.attachments.length} on board`,
+          icon: <Cable className="h-3.5 w-3.5 text-eigenia-orange" />,
+          canSwap: true,
+          body: renderPartsBody(),
+        }
         : id === "copilot"
           ? {
-              title: "AI Co-Pilot & Code",
-              badge: activeBoardProfile.language,
-              icon: <Bot className="h-3.5 w-3.5 text-cyan-400" />,
-              canSwap: true,
-              body: renderCopilotBody(),
-            }
+            title: "AI Co-Pilot & Code",
+            badge: activeBoardProfile.language,
+            icon: <Bot className="h-3.5 w-3.5 text-cyan-400" />,
+            canSwap: true,
+            body: renderCopilotBody(),
+          }
           : {
-              title: "CAD / Sim / Pack Workbench",
-              badge: readinessGates.length > 0 ? `${passedGatesCount}/${readinessGates.length}` : "Studio",
-              icon: <Box className="h-3.5 w-3.5 text-eigenia-sky" />,
-              canSwap: false,
-              body: renderWorkbenchBody(),
-            };
+            title: "CAD / Sim / Pack Workbench",
+            badge: readinessGates.length > 0 ? `${passedGatesCount}/${readinessGates.length}` : "Studio",
+            icon: <Box className="h-3.5 w-3.5 text-eigenia-sky" />,
+            canSwap: false,
+            body: renderWorkbenchBody(),
+          };
 
     return (
       <WorkspacePanelWindow
@@ -1913,13 +2012,13 @@ export function MicrobitLabStudio(): React.JSX.Element {
   const leftDockedPanels = workspaceLayout.canvasMaximized
     ? []
     : (["parts", "copilot"] as const).filter(
-        (id) => workspaceLayout.panels[id].mode === "docked" && workspaceLayout.panels[id].dockSide === "left"
-      );
+      (id) => workspaceLayout.panels[id].mode === "docked" && workspaceLayout.panels[id].dockSide === "left"
+    );
   const rightDockedPanels = workspaceLayout.canvasMaximized
     ? []
     : (["parts", "copilot"] as const).filter(
-        (id) => workspaceLayout.panels[id].mode === "docked" && workspaceLayout.panels[id].dockSide === "right"
-      );
+      (id) => workspaceLayout.panels[id].mode === "docked" && workspaceLayout.panels[id].dockSide === "right"
+    );
   const bottomWorkbenchDocked =
     !workspaceLayout.canvasMaximized && workspaceLayout.panels.workbench.mode === "docked";
   const floatingOrMaxPanels = (["parts", "copilot", "workbench"] as const).filter((id) => {
@@ -2005,6 +2104,18 @@ export function MicrobitLabStudio(): React.JSX.Element {
               <Plus className="h-3.5 w-3.5" /> New
             </Button>
 
+            <Button
+              size="sm"
+              variant="outline"
+              onClick={() => {
+                setImportInitialBlueprint(null);
+                setImportDesignOpen(true);
+              }}
+              className="h-8 gap-1 border-cyan-500/40 text-xs text-cyan-200 hover:bg-cyan-950/50 cursor-pointer"
+            >
+              <FileUp className="h-3.5 w-3.5" /> Import Design
+            </Button>
+
             <Badge variant={hwStatus?.connected ? "sky" : "neutral"} className="text-[10px]">
               {hwStatus?.connected
                 ? `LIVE on ${hwStatus.host_name || "Target"}${hwStatus.serial_port ? ` (${hwStatus.serial_port})` : ""}`
@@ -2015,27 +2126,31 @@ export function MicrobitLabStudio(): React.JSX.Element {
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
-            {activeBoardId === "xiao_mg24_sense" && (
-              <>
-                <Button
-                  size="sm"
-                  variant={serialMonitorOn ? "default" : "outline"}
-                  onClick={() => void handleWebSerialConnect()}
-                  className={cn("h-8 gap-1.5 text-xs cursor-pointer", serialMonitorOn && "bg-sky-600 text-white")}
-                >
-                  <Usb className="h-3.5 w-3.5" />
-                  {serialMonitorOn ? "Serial Live" : "WebSerial"}
-                </Button>
-                <a
-                  href={getFirmwareBundleZipUrl(project.id)}
-                  download
-                  className="inline-flex h-8 items-center gap-1.5 rounded-md border border-cyan-500/40 bg-slate-900 px-2.5 text-xs font-medium text-cyan-200 hover:bg-slate-800"
-                >
-                  <Download className="h-3.5 w-3.5" />
-                  PlatformIO .zip
-                </a>
-              </>
-            )}
+            {(activeBoardId === "xiao_mg24_sense" ||
+              activeBoardId === "xiao_esp32s3" ||
+              activeBoardId === "xiao_esp32s3_sense" ||
+              activeBoardId === "xiao_nrf52840" ||
+              activeBoardId === "esp32_cam_ov2640") && (
+                <>
+                  <Button
+                    size="sm"
+                    variant={serialMonitorOn ? "default" : "outline"}
+                    onClick={() => void handleWebSerialConnect()}
+                    className={cn("h-8 gap-1.5 text-xs cursor-pointer", serialMonitorOn && "bg-sky-600 text-white")}
+                  >
+                    <Usb className="h-3.5 w-3.5" />
+                    {serialMonitorOn ? "Serial Live" : "WebSerial"}
+                  </Button>
+                  <a
+                    href={getFirmwareBundleZipUrl(project.id)}
+                    download
+                    className="inline-flex h-8 items-center gap-1.5 rounded-md border border-cyan-500/40 bg-slate-900 px-2.5 text-xs font-medium text-cyan-200 hover:bg-slate-800"
+                  >
+                    <Download className="h-3.5 w-3.5" />
+                    PlatformIO .zip
+                  </a>
+                </>
+              )}
 
             <Button
               size="sm"
@@ -2103,6 +2218,81 @@ export function MicrobitLabStudio(): React.JSX.Element {
             setBottomTab(workbenchTab);
           }}
         />
+      )}
+
+      {/* Linked Multi-Unit Product Family Bar (e.g. Baggage Claims Pro Duo: Unit A <-> Unit B) */}
+      {project.product_family && (
+        <div className="space-y-2 rounded-xl border border-cyan-500/30 bg-slate-950/90 px-3 py-2">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex flex-wrap items-center gap-2">
+              <Badge variant="sky" className="gap-1 text-[10px]">
+                <Layers className="h-3 w-3" />
+                {project.product_family.family_name}
+              </Badge>
+              <div className="flex flex-wrap items-center gap-1">
+                {projects
+                  .filter(
+                    (p) =>
+                      p.product_family?.family_id === project.product_family?.family_id ||
+                      project.product_family?.sibling_project_ids?.includes(p.id)
+                  )
+                  .map((sib) => {
+                    const isCurrent = sib.id === project.id;
+                    return (
+                      <button
+                        key={sib.id}
+                        type="button"
+                        onClick={() => {
+                          setProject(sib);
+                          setCodeDraft(sib.code);
+                          const fp = catalog.boards?.[sib.board_id || "xiao_esp32s3"]?.pins?.[0]?.id;
+                          if (fp) setSelectedPinId(fp);
+                          setNotice(`Switched to ${sib.product_family?.unit_label || sib.name}`);
+                        }}
+                        className={cn(
+                          "rounded-md border px-2 py-1 text-[11px] font-medium transition cursor-pointer",
+                          isCurrent
+                            ? "border-eigenia-orange bg-eigenia-orange/20 text-eigenia-orange"
+                            : "border-white/10 bg-slate-900 text-slate-300 hover:border-cyan-400/50 hover:text-white"
+                        )}
+                      >
+                        {sib.product_family?.unit_label || sib.name}
+                      </button>
+                    );
+                  })}
+              </div>
+              {project.product_family.inter_device_link && (
+                <span className="hidden items-center gap-1 text-[11px] text-cyan-300 md:inline-flex">
+                  <Radio className="h-3 w-3" />
+                  {project.product_family.inter_device_link}
+                </span>
+              )}
+            </div>
+            {(project.product_family.economics?.length ?? 0) > 0 && (
+              <Button
+                size="sm"
+                variant="outline"
+                onClick={() => setFamilyEconomicsOpen((v) => !v)}
+                className="h-6 border-emerald-500/40 px-2 text-[10px] text-emerald-300 cursor-pointer"
+              >
+                {familyEconomicsOpen ? "Hide Unit Economics" : "Unit Economics"}
+              </Button>
+            )}
+          </div>
+          {familyEconomicsOpen && (project.product_family.economics?.length ?? 0) > 0 && (
+            <div className="grid grid-cols-1 gap-1.5 border-t border-white/10 pt-2 text-[11px] sm:grid-cols-3">
+              {project.product_family.economics?.map((row, idx) => (
+                <div key={`${row.sku}_${idx}`} className="rounded-lg border border-white/10 bg-slate-900/70 p-2">
+                  <div className="font-semibold text-white">{row.sku}</div>
+                  <div className="font-mono text-[10px] text-emerald-300">
+                    Retail {row.target_retail} · COGS {row.est_cogs} · {row.gross_margin}
+                  </div>
+                  <div className="text-[10px] text-slate-400">{row.strategic_role}</div>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
       )}
 
       {(busy || error || notice) && (
@@ -2462,9 +2652,9 @@ export function MicrobitLabStudio(): React.JSX.Element {
                     cadPreviewGlbUrl={
                       (project.cad_document?.features?.length ?? 0) > 0
                         ? getCadPreviewGlbUrl(project.id, cadRev, {
-                            plate: viewMode === "plate",
-                            overhang: showOverhangHeatmap,
-                          })
+                          plate: viewMode === "plate",
+                          overhang: showOverhangHeatmap,
+                        })
                         : null
                     }
                     cadMaterial={
@@ -2838,6 +3028,16 @@ export function MicrobitLabStudio(): React.JSX.Element {
                       <div className="flex flex-wrap items-center gap-1.5 pt-0.5 text-[10px] text-slate-300">
                         <span className="rounded bg-slate-800 px-1.5 py-0.5 text-cyan-300">{b.language}</span>
                         {dims && <span className="rounded bg-slate-800 px-1.5 py-0.5">{dims}</span>}
+                        {b.in_stock && (
+                          <span className="rounded bg-emerald-950/90 px-1.5 py-0.5 text-emerald-300 border border-emerald-500/30">
+                            On hand{b.on_hand_qty && b.on_hand_qty > 1 ? ` ×${b.on_hand_qty}` : ""}
+                          </span>
+                        )}
+                        {!b.in_stock && b.order_status && (
+                          <span className="rounded bg-amber-950/90 px-1.5 py-0.5 text-amber-300 border border-amber-500/30">
+                            {b.order_status}
+                          </span>
+                        )}
                         {b.wireless?.[0] && (
                           <span className="rounded bg-slate-800 px-1.5 py-0.5 text-emerald-300">
                             {b.wireless.slice(0, 2).join(" / ")}
@@ -2875,6 +3075,28 @@ export function MicrobitLabStudio(): React.JSX.Element {
           </div>
         </div>
       )}
+
+      <DesignFileImportModal
+        open={importDesignOpen}
+        initialBlueprint={importInitialBlueprint}
+        boards={boardOptions}
+        onClose={() => {
+          setImportDesignOpen(false);
+          setImportInitialBlueprint(null);
+        }}
+        onBuilt={(createdProjects, nextAccessories, summary) => {
+          if (nextAccessories.length) {
+            setCatalog((prev) => (prev ? { ...prev, accessories: nextAccessories } : prev));
+          }
+          setPendingDesignBlueprint(null);
+          if (createdProjects[0]) {
+            void hydrate(createdProjects[0].id);
+          } else {
+            void hydrate();
+          }
+          setNotice(summary);
+        }}
+      />
     </div>
   );
 }

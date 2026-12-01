@@ -260,9 +260,31 @@ export function buildPbrControllerBoard(
   const interactiveMeshes: THREE.Object3D[] = [];
   const mats = createStudioMaterials();
 
-  if (boardId === "xiao_mg24_sense") {
-    // 21.0 x 17.8 x 1.6 mm Seeed Studio XIAO MG24 Sense PCB (thumb-sized matte-black)
-    const pcbTex = createModulePcbTexture("XIAO MG24", "EFR32MG24 · MATTER", "#0b0f17", "#22d3ee");
+  if (
+    boardId === "xiao_mg24_sense" ||
+    boardId === "xiao_esp32s3" ||
+    boardId === "xiao_esp32s3_sense" ||
+    boardId === "xiao_nrf52840"
+  ) {
+    const isEsp32S3 = boardId === "xiao_esp32s3" || boardId === "xiao_esp32s3_sense";
+    const isSenseCam = boardId === "xiao_esp32s3_sense";
+    const isNrf = boardId === "xiao_nrf52840";
+    const title = isSenseCam
+      ? "XIAO ESP32S3 SENSE"
+      : isEsp32S3
+        ? "XIAO ESP32S3"
+        : isNrf
+          ? "XIAO nRF52840"
+          : "XIAO MG24";
+    const subtitle = isSenseCam
+      ? "OV2640 CAM + MIC + BLE"
+      : isEsp32S3
+        ? "X004IJNBVP · BLE+WIFI"
+        : isNrf
+          ? "nRF52840 SENSE · BLE"
+          : "EFR32MG24 · MATTER";
+    const accent = isSenseCam ? "#ec4899" : isEsp32S3 ? "#f97316" : isNrf ? "#38bdf8" : "#22d3ee";
+    const pcbTex = createModulePcbTexture(title, subtitle, "#0b0f17", accent);
     const pcbMat = new THREE.MeshPhysicalMaterial({
       map: pcbTex,
       roughness: 0.25,
@@ -271,46 +293,115 @@ export function buildPbrControllerBoard(
       clearcoatRoughness: 0.12,
     });
     const pcb = new THREE.Mesh(new RoundedBoxGeometry(2.1, 0.16, 1.78, 3, 0.04), pcbMat);
-    pcb.position.y = 0.08;
+    pcb.position.y = isEsp32S3 ? 0.42 : 0.08;
     group.add(pcb);
 
     // USB-C receptacle (brushed steel shell overhanging left edge)
     const usbc = new THREE.Mesh(new RoundedBoxGeometry(0.74, 0.31, 0.89, 2, 0.06), mats.brushedSteel);
-    usbc.position.set(-0.78, 0.31, 0);
+    usbc.position.set(-0.78, (isEsp32S3 ? 0.65 : 0.31), 0);
     group.add(usbc);
 
-    // Silver RF Shield Can (EFR32MG24 SoC + Matter/BLE 5.3 antenna)
+    // Silver RF Shield Can (ESP32-S3 / EFR32MG24 / nRF52840 + BLE/WiFi antenna)
     const rfCan = new THREE.Mesh(new RoundedBoxGeometry(0.92, 0.22, 1.05, 2, 0.03), mats.brushedSteel);
-    rfCan.position.set(0.28, 0.27, 0);
+    rfCan.position.set(0.28, (isEsp32S3 ? 0.61 : 0.27), 0);
     group.add(rfCan);
 
-    // LSM6DS3TR-C 6-Axis IMU IC + User Amber LED & Power Green LED
+    // On XIAO ESP32S3, include tiny u.FL antenna connector; on Sense add stacked camera + PDM mic board
+    if (isEsp32S3) {
+      const ufl = new THREE.Mesh(new THREE.CylinderGeometry(0.11, 0.11, 0.12, 16), mats.enigGold);
+      ufl.position.set(0.86, 0.56, 0.32);
+      group.add(ufl);
+    }
+    if (isSenseCam) {
+      const senseBoard = new THREE.Mesh(new RoundedBoxGeometry(1.92, 0.14, 1.68, 2, 0.03), mats.darkIcPlastic);
+      senseBoard.position.set(0, 0.86, 0);
+      const camHousing = new THREE.Mesh(new RoundedBoxGeometry(0.84, 0.42, 0.84, 2, 0.04), mats.darkIcPlastic);
+      camHousing.position.set(0.24, 1.12, 0);
+      const lensBarrel = new THREE.Mesh(
+        new THREE.CylinderGeometry(0.32, 0.34, 0.24, 24),
+        mats.brushedSteel
+      );
+      lensBarrel.position.set(0.24, 1.42, 0);
+      const lensGlass = new THREE.Mesh(
+        new THREE.CylinderGeometry(0.2, 0.2, 0.06, 20),
+        new THREE.MeshPhysicalMaterial({ color: 0x0ea5e9, metalness: 0.2, roughness: 0.05, clearcoat: 1.0 })
+      );
+      lensGlass.position.set(0.24, 1.54, 0);
+      const pdmMic = new THREE.Mesh(new RoundedBoxGeometry(0.35, 0.12, 0.28, 1, 0.02), mats.brushedSteel);
+      pdmMic.position.set(-0.55, 0.99, 0.44);
+      group.add(senseBoard, camHousing, lensBarrel, lensGlass, pdmMic);
+    }
+
+    // IMU / Boot chip + User Amber LED & Power Green LED
     const imu = new THREE.Mesh(new RoundedBoxGeometry(0.28, 0.08, 0.24, 2, 0.02), mats.darkIcPlastic);
-    imu.position.set(-0.22, 0.2, 0.42);
+    imu.position.set(-0.22, (isEsp32S3 ? 0.54 : 0.2), 0.42);
     const pwrLed = new THREE.Mesh(
       new RoundedBoxGeometry(0.12, 0.06, 0.08, 1, 0.01),
       new THREE.MeshStandardMaterial({ color: 0x22c55e, emissive: 0x16a34a, emissiveIntensity: 1.6 })
     );
-    pwrLed.position.set(-0.28, 0.19, -0.45);
+    pwrLed.position.set(-0.28, (isEsp32S3 ? 0.53 : 0.19), -0.45);
     const usrLed = new THREE.Mesh(
       new RoundedBoxGeometry(0.12, 0.06, 0.08, 1, 0.01),
       new THREE.MeshStandardMaterial({ color: 0xf59e0b, emissive: 0xd97706, emissiveIntensity: 1.3 })
     );
-    usrLed.position.set(-0.1, 0.19, -0.45);
+    usrLed.position.set(-0.1, (isEsp32S3 ? 0.53 : 0.19), -0.45);
     group.add(imu, pwrLed, usrLed);
 
-    // 7+7 Castellated 2.54mm Gold Side Header Pins (D0-D10, 3V3, 5V, GND)
+    // 7+7 Castellated 2.54mm Gold Side Header Pins (with pre-soldered downward legs for X004IJNBVP!)
     for (let i = 0; i < 7; i++) {
       const px = -0.76 + i * 0.254;
       for (const pz of [-0.82, 0.82]) {
         const pad = new THREE.Mesh(new RoundedBoxGeometry(0.13, 0.19, 0.18, 2, 0.02), mats.enigGold);
-        pad.position.set(px, 0.1, pz);
-        const hdrPin = new THREE.Mesh(new THREE.CylinderGeometry(0.028, 0.028, 0.56, 8), mats.enigGold);
-        hdrPin.position.set(px, 0.34, pz * 0.92);
+        pad.position.set(px, (isEsp32S3 ? 0.44 : 0.1), pz);
+        const hdrPin = new THREE.Mesh(
+          new THREE.CylinderGeometry(0.028, 0.028, isEsp32S3 ? 0.96 : 0.56, 8),
+          mats.enigGold
+        );
+        hdrPin.position.set(px, (isEsp32S3 ? 0.48 : 0.34), pz * 0.92);
         group.add(pad, hdrPin);
       }
     }
 
+    enableShadows(group);
+    return { group, ledMeshes, interactiveMeshes };
+  }
+
+  if (boardId === "esp32_cam_ov2640") {
+    // 40.5 x 27.0 x 1.6 mm Aideepen ESP32-CAM with OV2640 + microSD + SMA antenna
+    const pcbTex = createModulePcbTexture("ESP32-CAM OV2640", "ESP32-S · 2MP CAM + SD", "#0b0f17", "#38bdf8");
+    const pcbMat = new THREE.MeshPhysicalMaterial({
+      map: pcbTex,
+      roughness: 0.25,
+      metalness: 0.12,
+      clearcoat: 0.85,
+    });
+    const pcb = new THREE.Mesh(new RoundedBoxGeometry(4.05, 0.16, 2.7, 3, 0.05), pcbMat);
+    pcb.position.y = 0.08;
+    const rfCan = new THREE.Mesh(new RoundedBoxGeometry(1.45, 0.28, 1.35, 2, 0.03), mats.brushedSteel);
+    rfCan.position.set(1.05, 0.28, 0.2);
+    const sdSlot = new THREE.Mesh(new RoundedBoxGeometry(1.42, 0.18, 1.5, 2, 0.03), mats.brushedSteel);
+    sdSlot.position.set(-1.15, 0.22, -0.35);
+    const camBox = new THREE.Mesh(new RoundedBoxGeometry(0.86, 0.48, 0.86, 2, 0.04), mats.darkIcPlastic);
+    camBox.position.set(-0.25, 0.4, 0.15);
+    const camLens = new THREE.Mesh(new THREE.CylinderGeometry(0.32, 0.34, 0.26, 24), mats.brushedSteel);
+    camLens.position.set(-0.25, 0.74, 0.15);
+    const lensGlass = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.2, 0.2, 0.06, 20),
+      new THREE.MeshPhysicalMaterial({ color: 0x0ea5e9, roughness: 0.05, clearcoat: 1.0 })
+    );
+    lensGlass.position.set(-0.25, 0.87, 0.15);
+    const flashLed = new THREE.Mesh(
+      new RoundedBoxGeometry(0.32, 0.12, 0.32, 1, 0.02),
+      new THREE.MeshStandardMaterial({ color: 0xfef3c7, emissive: 0xfde047, emissiveIntensity: 0.55 })
+    );
+    flashLed.position.set(-0.35, 0.22, 0.82);
+    const smaJack = new THREE.Mesh(new THREE.CylinderGeometry(0.14, 0.14, 0.45, 14), mats.enigGold);
+    smaJack.rotation.z = Math.PI / 2;
+    smaJack.position.set(2.15, 0.25, 0.65);
+    const whip = new THREE.Mesh(new THREE.CylinderGeometry(0.1, 0.14, 3.2, 14), mats.darkIcPlastic);
+    whip.rotation.x = Math.PI / 4;
+    whip.position.set(2.38, 1.3, 1.65);
+    group.add(pcb, rfCan, sdSlot, camBox, camLens, lensGlass, flashLed, smaJack, whip);
     enableShadows(group);
     return { group, ledMeshes, interactiveMeshes };
   }
@@ -596,6 +687,7 @@ export function buildPbrAccessory(
   const dims = spec.dimensions_mm || [32, 20, 10];
   const w = dims[0] / 10;
   const l = dims[1] / 10;
+  const h = (dims[2] || 10) / 10;
 
   if (spec.id === "hiwonder_ultrasonic_v56") {
     // 45 x 20 x 15 mm Glowing Ultrasonic v5.6
@@ -801,6 +893,174 @@ export function buildPbrAccessory(
     );
     glass.position.set(0, 0.23, 0.15);
     g.add(pcb, glass);
+    enableShadows(g);
+    return { group: g };
+  }
+
+  // Realistic domain-specific procedural shapes driven by shape_hint
+  const shapeHint = spec.shape_hint || spec.svg_icon_kind || "";
+  if (shapeHint === "round_display") {
+    const r = Math.max(1.4, Math.min(w, l) * 0.48);
+    const bezel = new THREE.Mesh(
+      new THREE.CylinderGeometry(r, r * 0.98, Math.max(0.45, h * 0.65), 36),
+      mats.darkIcPlastic
+    );
+    bezel.position.y = Math.max(0.45, h * 0.65) * 0.5;
+    const screen = new THREE.Mesh(
+      new THREE.CylinderGeometry(r * 0.82, r * 0.82, 0.08, 36),
+      new THREE.MeshPhysicalMaterial({
+        color: 0x020617,
+        emissive: 0x0284c7,
+        emissiveIntensity: 0.42,
+        roughness: 0.05,
+        clearcoat: 1.0,
+      })
+    );
+    screen.position.y = Math.max(0.45, h * 0.65) + 0.02;
+    const jst = new THREE.Mesh(new RoundedBoxGeometry(0.65, 0.25, 0.42, 2, 0.03), mats.whiteJst);
+    jst.position.set(r * 0.52, 0.22, -r * 0.52);
+    g.add(bezel, screen, jst);
+    enableShadows(g);
+    return { group: g };
+  }
+
+  if (shapeHint === "speaker_round") {
+    const r = Math.max(0.8, Math.min(w, l) * 0.48);
+    const bodyH = Math.max(0.35, h * 0.72);
+    const housing = new THREE.Mesh(
+      new THREE.CylinderGeometry(r, r * 0.96, bodyH, 32),
+      mats.darkIcPlastic
+    );
+    housing.position.y = bodyH * 0.5;
+    const cone = new THREE.Mesh(
+      new THREE.CylinderGeometry(r * 0.76, r * 0.35, 0.12, 28),
+      new THREE.MeshStandardMaterial({ color: 0x1e293b, roughness: 0.72, metalness: 0.05 })
+    );
+    cone.position.y = bodyH + 0.02;
+    const dome = new THREE.Mesh(
+      new THREE.SphereGeometry(r * 0.26, 20, 14, 0, Math.PI * 2, 0, Math.PI * 0.5),
+      new THREE.MeshPhysicalMaterial({ color: 0xb45309, metalness: 0.65, roughness: 0.28 })
+    );
+    dome.position.y = bodyH + 0.06;
+    const surround = new THREE.Mesh(
+      new THREE.TorusGeometry(r * 0.84, Math.max(0.04, r * 0.06), 12, 32),
+      mats.brushedSteel
+    );
+    surround.rotation.x = Math.PI / 2;
+    surround.position.y = bodyH + 0.05;
+    g.add(housing, cone, dome, surround);
+    enableShadows(g);
+    return { group: g };
+  }
+
+  if (shapeHint === "lipo_pouch") {
+    const foil = new THREE.Mesh(
+      new RoundedBoxGeometry(w, Math.max(0.35, h), l, 3, 0.12),
+      new THREE.MeshPhysicalMaterial({ color: 0xcbd5e1, metalness: 0.78, roughness: 0.24, clearcoat: 0.4 })
+    );
+    foil.position.y = Math.max(0.35, h) * 0.5;
+    const kapton = new THREE.Mesh(
+      new RoundedBoxGeometry(w * 0.92, Math.max(0.36, h) + 0.04, l * 0.18, 2, 0.04),
+      new THREE.MeshPhysicalMaterial({ color: 0xd97706, roughness: 0.2, transmission: 0.25, clearcoat: 0.9 })
+    );
+    kapton.position.set(0, Math.max(0.35, h) * 0.52, -l * 0.36);
+    const jst = new THREE.Mesh(new RoundedBoxGeometry(0.58, 0.32, 0.45, 2, 0.04), mats.whiteJst);
+    jst.position.set(0, Math.max(0.35, h) * 0.55, -l * 0.5 - 0.15);
+    g.add(foil, kapton, jst);
+    enableShadows(g);
+    return { group: g };
+  }
+
+  if (shapeHint === "coin_cell_holder") {
+    const tray = new THREE.Mesh(
+      new RoundedBoxGeometry(w, Math.max(0.35, h * 0.78), l, 3, 0.1),
+      mats.darkIcPlastic
+    );
+    tray.position.y = Math.max(0.35, h * 0.78) * 0.5;
+    g.add(tray);
+    const cellR = Math.min(w * 0.22, l * 0.42);
+    for (const dx of [-w * 0.24, w * 0.24]) {
+      const coin = new THREE.Mesh(
+        new THREE.CylinderGeometry(cellR, cellR, 0.28, 28),
+        new THREE.MeshPhysicalMaterial({ color: 0xe2e8f0, metalness: 0.9, roughness: 0.14 })
+      );
+      coin.position.set(dx, Math.max(0.35, h * 0.78) * 0.75, 0);
+      const clip = new THREE.Mesh(
+        new RoundedBoxGeometry(cellR * 1.4, 0.08, 0.35, 1, 0.02),
+        mats.brushedSteel
+      );
+      clip.position.set(dx, Math.max(0.35, h * 0.78) + 0.08, 0);
+      g.add(coin, clip);
+    }
+    enableShadows(g);
+    return { group: g };
+  }
+
+  if (shapeHint === "aa_battery_holder") {
+    const sled = new THREE.Mesh(
+      new RoundedBoxGeometry(w, Math.max(0.8, h * 0.7), l, 2, 0.08),
+      mats.darkIcPlastic
+    );
+    sled.position.y = Math.max(0.8, h * 0.7) * 0.5;
+    g.add(sled);
+    const cellMat = new THREE.MeshPhysicalMaterial({ color: 0x1e293b, metalness: 0.35, roughness: 0.25 });
+    const copperCap = new THREE.MeshPhysicalMaterial({ color: 0xd97706, metalness: 0.85, roughness: 0.18 });
+    for (const dz of [-l * 0.22, l * 0.22]) {
+      const cell = new THREE.Mesh(new THREE.CylinderGeometry(0.65, 0.65, w * 0.86, 20), cellMat);
+      cell.rotation.z = Math.PI / 2;
+      cell.position.set(0, Math.max(0.8, h * 0.75), dz);
+      const band = new THREE.Mesh(new THREE.CylinderGeometry(0.66, 0.66, w * 0.22, 20), copperCap);
+      band.rotation.z = Math.PI / 2;
+      band.position.set(w * 0.32, Math.max(0.8, h * 0.75), dz);
+      g.add(cell, band);
+    }
+    enableShadows(g);
+    return { group: g };
+  }
+
+  if (shapeHint === "fsr_strip") {
+    const strip = new THREE.Mesh(
+      new RoundedBoxGeometry(w, Math.max(0.14, h * 0.4), l, 2, 0.04),
+      new THREE.MeshPhysicalMaterial({ color: 0x334155, roughness: 0.35, clearcoat: 0.7 })
+    );
+    strip.position.y = 0.08;
+    const senseZone = new THREE.Mesh(
+      new RoundedBoxGeometry(w * 0.72, 0.04, l * 0.68, 1, 0.02),
+      new THREE.MeshStandardMaterial({ color: 0xd97706, metalness: 0.5, roughness: 0.3 })
+    );
+    senseZone.position.y = 0.17;
+    const tab1 = new THREE.Mesh(new RoundedBoxGeometry(0.28, 0.06, 0.2, 1, 0.01), mats.enigGold);
+    tab1.position.set(-w * 0.44, 0.17, -l * 0.2);
+    const tab2 = tab1.clone();
+    tab2.position.set(-w * 0.44, 0.17, l * 0.2);
+    g.add(strip, senseZone, tab1, tab2);
+    enableShadows(g);
+    return { group: g };
+  }
+
+  if (shapeHint === "cable_loop") {
+    const ferrule = new THREE.Mesh(new RoundedBoxGeometry(0.5, 0.35, 0.42, 2, 0.05), mats.brushedSteel);
+    ferrule.position.y = 0.18;
+    const ring = new THREE.Mesh(
+      new THREE.TorusGeometry(Math.max(0.35, Math.min(w, l) * 0.36), 0.07, 12, 28),
+      mats.brushedSteel
+    );
+    ring.rotation.x = Math.PI / 2;
+    ring.position.set(0.25, 0.22, 0);
+    g.add(ferrule, ring);
+    enableShadows(g);
+    return { group: g };
+  }
+
+  if (shapeHint === "pushbutton") {
+    const base = new THREE.Mesh(new RoundedBoxGeometry(w * 0.85, h * 0.45, l * 0.85, 2, 0.06), mats.brushedSteel);
+    base.position.y = h * 0.22;
+    const cap = new THREE.Mesh(
+      new THREE.CylinderGeometry(Math.min(w, l) * 0.28, Math.min(w, l) * 0.32, h * 0.55, 24),
+      new THREE.MeshPhysicalMaterial({ color: 0xe05a10, roughness: 0.25, clearcoat: 0.6 })
+    );
+    cap.position.y = h * 0.65;
+    g.add(base, cap);
     enableShadows(g);
     return { group: g };
   }

@@ -125,9 +125,13 @@ test("test_serialization_roundtrip_and_corrupt_fallback", () => {
   assert.equal(wrongVersion.preset, "split_studio");
 });
 
-test("test_board_camera_presets_for_all_7_boards", () => {
+test("test_board_camera_presets_for_all_boards", () => {
   const boards = [
+    "xiao_esp32s3",
+    "xiao_esp32s3_sense",
     "xiao_mg24_sense",
+    "xiao_nrf52840",
+    "esp32_cam_ov2640",
     "microbit_v2",
     "rpi5_16gb",
     "rpi4_8gb",

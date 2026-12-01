@@ -92,7 +92,7 @@ def test_catalog_supplies_board_dimensions_for_3d_camera_framing() -> None:
     res = client.get("/api/microbit/catalog")
     assert res.status_code == 200
     boards = res.json()["boards"]
-    assert len(boards) == 7
+    assert len(boards) == 11
     for bid, profile in boards.items():
         dims = profile.get("dimensions_mm")
         assert isinstance(dims, list) and len(dims) == 3, bid

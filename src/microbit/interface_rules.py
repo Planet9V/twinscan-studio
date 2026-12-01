@@ -14,10 +14,14 @@ from typing import Any, Dict, List, Optional, Sequence
 from src.microbit.catalog import ACCESSORY_BY_ID, BOARD_PROFILES
 
 _POWER_PIN_TYPES = frozenset({"power", "ground"})
-_POWER_PIN_IDS = frozenset({"3V", "3V3", "5V", "GND"})
+_POWER_PIN_IDS = frozenset({"3V", "3V3", "5V", "BAT+", "GND"})
 
 _I2C_PAIR_BY_BOARD: Dict[str, Dict[str, str]] = {
+    "xiao_esp32s3": {"D4": "D5", "D5": "D4"},
+    "xiao_esp32s3_sense": {"D4": "D5", "D5": "D4"},
     "xiao_mg24_sense": {"D4": "D5", "D5": "D4"},
+    "xiao_nrf52840": {"D4": "D5", "D5": "D4"},
+    "esp32_cam_ov2640": {"IO14": "IO15", "IO15": "IO14"},
     "microbit_v2": {"P19": "P20", "P20": "P19"},
     "rpi5_16gb": {"GPIO3": "GPIO2", "GPIO2": "GPIO3"},
     "rpi4_8gb": {"GPIO3": "GPIO2", "GPIO2": "GPIO3"},
@@ -112,6 +116,19 @@ def evaluate_interface_connection(
     role = str(target_role or "signal").strip().lower()
     pins = board.get("pins") or []
     pin_by_id = {str(p["id"]).upper(): p for p in pins}
+    proto = str(acc.get("protocol") or "").lower()
+    cat = str(acc.get("category") or "").lower()
+
+    if cat == "mechanical" or pin_id in {"MECH", "SPK_OUT", "BAT+"}:
+        return {
+            "decision": "permit",
+            "allowed": True,
+            "title": f"Interface Compatible ({pin_id})",
+            "reasons": [f"{acc['name']} attaches via dedicated harness/mount terminal '{pin_id}' without claiming an exclusive MCU GPIO."],
+            "suggested_pins": [],
+            "auto_secondary_pin": None,
+        }
+
     pin_spec = pin_by_id.get(pin_id)
 
     if pin_spec is None:

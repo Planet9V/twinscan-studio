@@ -239,7 +239,7 @@ export const Microbit3DCanvas = React.forwardRef<Microbit3DHandle, Microbit3DCan
     const attachmentObjByIdRef = useRef<Map<string, THREE.Group>>(new Map());
     const servoHornsRef = useRef<THREE.Group[]>([]);
     const neopixelMatsRef = useRef<THREE.MeshStandardMaterial[]>([]);
-    const rebuildWiresRef = useRef<() => void>(() => {});
+    const rebuildWiresRef = useRef<() => void>(() => { });
 
     const [dragReadout, setDragReadout] = useState<string | null>(null);
     const [cursorStyle, setCursorStyle] = useState<"default" | "grab" | "grabbing">("default");
@@ -472,18 +472,24 @@ export const Microbit3DCanvas = React.forwardRef<Microbit3DHandle, Microbit3DCan
       // Clickable ENIG Gold Pin Pads along front/side edge of board
       const mats = createStudioMaterials();
       const isPi85 = boardId === "rpi5_16gb" || boardId === "rpi4_8gb" || boardId === "universal_pi";
+      const isXiaoBoard =
+        boardId === "xiao_mg24_sense" ||
+        boardId === "xiao_esp32s3" ||
+        boardId === "xiao_esp32s3_sense" ||
+        boardId === "xiao_nrf52840";
       const padZ = isPi85
         ? 2.55
         : boardId === "rpi_zero2w"
           ? 1.35
-          : boardId === "xiao_mg24_sense"
+          : isXiaoBoard
             ? 0.82
-            : 1.85;
+            : boardId === "esp32_cam_ov2640"
+              ? 1.18
+              : 1.85;
       for (const p of pins) {
-        const isXiao = boardId === "xiao_mg24_sense";
-        const isBig = !isXiao && (p.pad_type === "ring" || boardId !== "microbit_v2");
-        const padW = isXiao ? 0.14 : isBig ? 0.38 : 0.16;
-        const padD = isXiao ? 0.28 : isBig ? 0.52 : 0.44;
+        const isBig = !isXiaoBoard && boardId !== "esp32_cam_ov2640" && (p.pad_type === "ring" || boardId !== "microbit_v2");
+        const padW = isXiaoBoard ? 0.14 : isBig ? 0.38 : 0.16;
+        const padD = isXiaoBoard ? 0.28 : isBig ? 0.52 : 0.44;
         const pad = new THREE.Mesh(
           new RoundedBoxGeometry(padW, 0.18, padD, 2, 0.03),
           (p.pad_type === "power"
@@ -1018,9 +1024,14 @@ export const Microbit3DCanvas = React.forwardRef<Microbit3DHandle, Microbit3DCan
                 ? 2.55
                 : boardId === "rpi_zero2w"
                   ? 1.35
-                  : boardId === "xiao_mg24_sense"
+                  : boardId === "xiao_mg24_sense" ||
+                    boardId === "xiao_esp32s3" ||
+                    boardId === "xiao_esp32s3_sense" ||
+                    boardId === "xiao_nrf52840"
                     ? 0.82
-                    : 1.95;
+                    : boardId === "esp32_cam_ov2640"
+                      ? 1.18
+                      : 1.95;
             const start = new THREE.Vector3(startX, 0.24, startZ);
             const end = new THREE.Vector3(bx + (wIdx - 1) * 0.22, by + 0.34, bz - 0.5);
 

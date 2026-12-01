@@ -22,7 +22,11 @@ from src.microbit.prototype_pack import build_prototype_release_zip
 from src.security.policy_gate import PolicyGate
 
 EXPECTED_BOARDS = {
+    "xiao_esp32s3",
+    "xiao_esp32s3_sense",
     "xiao_mg24_sense",
+    "xiao_nrf52840",
+    "esp32_cam_ov2640",
     "microbit_v2",
     "rpi5_16gb",
     "rpi4_8gb",
@@ -305,4 +309,4 @@ def test_multi_target_deploy_heartbeat_and_estop_guard(monkeypatch: pytest.Monke
         json={"code": "void setup(){}", "board_id": "xiao_mg24_sense", "project_name": "Blocked"},
     )
     assert blocked.status_code == 423
-    assert len(BOARD_PROFILES) == 7
+    assert len(BOARD_PROFILES) == 11

@@ -152,6 +152,14 @@ PRINT_MATERIALS: Dict[str, Dict[str, Any]] = {
 }
 
 PRINTER_PROFILES: Dict[str, Dict[str, Any]] = {
+    "snapmaker_u1": {
+        "id": "snapmaker_u1",
+        "name": "Snapmaker U1 (4-Toolhead CoreXY · Klipper/Moonraker)",
+        "bed_mm": [270, 270, 270],
+        "enclosed": True,
+        "toolheads": 4,
+        "firmware": "klipper_moonraker",
+    },
     "bambu_x1c": {"id": "bambu_x1c", "name": "Bambu Lab X1C / P1S", "bed_mm": [256, 256, 256], "enclosed": True},
     "bambu_a1_mini": {"id": "bambu_a1_mini", "name": "Bambu Lab A1 Mini", "bed_mm": [180, 180, 180], "enclosed": False},
     "prusa_mk4": {"id": "prusa_mk4", "name": "Prusa MK4S", "bed_mm": [250, 210, 220], "enclosed": False},

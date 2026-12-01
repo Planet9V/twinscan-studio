@@ -18,7 +18,11 @@ export interface MicrobitAccessoryWire {
 }
 
 export type BoardId =
+  | "xiao_esp32s3"
+  | "xiao_esp32s3_sense"
   | "xiao_mg24_sense"
+  | "xiao_nrf52840"
+  | "esp32_cam_ov2640"
   | "microbit_v2"
   | "rpi5_16gb"
   | "rpi4_8gb"
@@ -45,6 +49,9 @@ export interface BoardProfile {
   mass_g?: number;
   mounting_holes_mm?: number[][];
   svg_icon_kind?: string;
+  in_stock?: boolean;
+  on_hand_qty?: number;
+  order_status?: string;
 }
 
 export interface MicrobitAccessorySpec {
@@ -73,7 +80,16 @@ export interface MicrobitAccessorySpec {
   mounting_holes_mm?: number[][];
   cutout_profile?: { face: string; w_mm: number; h_mm: number } | null;
   svg_icon_kind?: string;
+  shape_hint?: string;
+  enclosure_hints?: string[];
+  vendor_url?: string;
+  notes?: string;
+  unit_cost_usd?: number;
+  current_ma?: number;
   custom?: boolean;
+  in_stock?: boolean;
+  on_hand_qty?: number;
+  order_status?: string;
 }
 
 export interface MicrobitAttachment {
@@ -238,6 +254,8 @@ export interface PrinterProfileSpec {
   name: string;
   bed_mm: [number, number, number];
   enclosed: boolean;
+  toolheads?: number;
+  firmware?: string;
 }
 
 export interface CadDfmReport {
@@ -305,6 +323,76 @@ export interface MicrobitChatMessage {
   text: string;
 }
 
+export interface DesignPartSpec {
+  key: string;
+  name: string;
+  component_role?: string;
+  spec: string;
+  category: string;
+  ic?: string;
+  protocol: string;
+  i2c_address?: string | null;
+  dimensions_mm: [number, number, number];
+  voltage_v: number;
+  current_ma: number;
+  battery_mah?: number | null;
+  unit_cost_usd: number;
+  qty: number;
+  vendor?: string;
+  vendor_url?: string | null;
+  shape_hint?: string;
+  enclosure_hints?: string[];
+  default_pin?: string;
+  secondary_pin?: string | null;
+  color_hex?: string;
+  summary?: string;
+}
+
+export interface DesignUnitSpec {
+  unit_label: string;
+  name: string;
+  role: string;
+  board_id: BoardId;
+  board_alternatives?: string[];
+  shape_style?: string;
+  est_prototype_cost_usd: number;
+  parts: DesignPartSpec[];
+  misc_notes?: string[];
+  enclosure_features?: string[];
+}
+
+export interface DesignEconomicsRow {
+  sku: string;
+  target_retail: string;
+  est_cogs: string;
+  gross_margin: string;
+  strategic_role: string;
+}
+
+export interface DesignBlueprint {
+  family_name: string;
+  source_filename: string;
+  units: DesignUnitSpec[];
+  economics: DesignEconomicsRow[];
+  inter_device_link?: string;
+  warnings?: string[];
+}
+
+export interface ProductFamilyMeta {
+  family_id: string;
+  family_name: string;
+  unit_label: string;
+  unit_index: number;
+  total_units: number;
+  unit_role?: string;
+  est_prototype_cost_usd?: number;
+  inter_device_link?: string;
+  misc_notes?: string[];
+  economics?: DesignEconomicsRow[];
+  source_filename?: string;
+  sibling_project_ids?: string[];
+}
+
 export interface MicrobitProject {
   id: string;
   name: string;
@@ -316,6 +404,7 @@ export interface MicrobitProject {
   custom_shapes?: Custom3DShape[];
   cad_document?: CadDocument;
   envelope?: LayoutEnvelope;
+  product_family?: ProductFamilyMeta | null;
   chat_history?: MicrobitChatMessage[];
   code: string;
   wiring: MicrobitWiringValidation;
@@ -930,6 +1019,7 @@ export async function chatWithMicrobitCopilot(
   tool_trace?: CopilotToolStep[];
   pending_approvals?: PendingApprovalRequest[];
   research_report?: HardwareResearchReport | null;
+  design_blueprint?: DesignBlueprint | null;
   accessories?: MicrobitAccessorySpec[];
   project: MicrobitProject;
 }> {
@@ -1017,6 +1107,52 @@ export async function autoClearCadCollisions(projectId: string): Promise<{
 }> {
   return mbReq(`/api/microbit/projects/${encodeURIComponent(projectId)}/cad/auto-clear`, {
     method: "POST",
+  });
+}
+
+export async function parseDesignText(payload: {
+  filename?: string;
+  content: string;
+  use_ai?: boolean;
+  enrich_web?: boolean;
+}): Promise<{ ok: boolean; blueprint: DesignBlueprint }> {
+  return mbReq("/api/microbit/design/parse", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload),
+  });
+}
+
+export async function parseDesignFile(
+  file: File,
+  opts?: { use_ai?: boolean; enrich_web?: boolean }
+): Promise<{ ok: boolean; blueprint: DesignBlueprint }> {
+  const form = new FormData();
+  form.append("file", file);
+  form.append("use_ai", String(Boolean(opts?.use_ai)));
+  form.append("enrich_web", String(Boolean(opts?.enrich_web)));
+  return mbReq("/api/microbit/design/parse-file", {
+    method: "POST",
+    body: form,
+  });
+}
+
+export async function buildDesignBlueprint(payload: {
+  blueprint: DesignBlueprint;
+  build_enclosures?: boolean;
+  generate_firmware?: boolean;
+}): Promise<{
+  ok: boolean;
+  family_id: string;
+  family_name: string;
+  created_projects: MicrobitProject[];
+  accessories: MicrobitAccessorySpec[];
+  summary: string;
+}> {
+  return mbReq("/api/microbit/design/build", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload),
   });
 }
 

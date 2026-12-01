@@ -24,7 +24,7 @@ import manifold3d as m3d
 import numpy as np
 import trimesh
 
-from src.microbit.catalog import ACCESSORY_BY_ID, BOARD_PROFILES
+from src.microbit.catalog import ACCESSORY_BY_ID, BOARD_PROFILES, XIAO_BOARD_IDS
 from src.microbit.enclosure_cad import compute_layout_envelope, _heightmap_b64_to_trimesh
 from src.microbit.print_materials import HEAT_SET_INSERTS, analyze_mesh_dfm, get_material
 
@@ -326,27 +326,44 @@ def build_pro_hardware_case_features(
     board_id: str,
     attachments: Sequence[Dict[str, Any]],
     material_id: str = "petg",
+    shape_style: str = "box",
 ) -> List[Dict[str, Any]]:
     """Generate a real multi-step Fusion-style Feature Tree around the placed hardware.
 
     Creates:
-    1. Rounded hollowed enclosure shell (sized to envelope + material wall)
-    2. M3 Brass Heat-Set Insert standoff bosses at board mounting holes
-    3. Real boolean CUT port/sensor openings (USB, Ultrasonic twin eyes, AHT10 vent)
-    4. Real boolean CUT cooling ventilation grille array on the side wall
+    1. Rounded hollowed enclosure shell (sized to envelope + material wall; ``shape_style='puck'`` adds puck rounding)
+    2. M2/M3 Brass Heat-Set Insert standoff bosses (placed clear of MCU & parts)
+    3. Real boolean CUT port/sensor openings (USB-C, Ultrasonic twin eyes, AHT10 vent)
+    4. Domain-aware cuts & bosses driven by part ``enclosure_hints`` (speaker acoustic grilles,
+       FSR ribbon exit slot, UL 4200A captive M2 coin-cell screw boss, luggage-tag cable eyelet,
+       power/volume button hole, and Velcro strap slots)
+    5. Side cooling ventilation grille array
     """
     mat = get_material(material_id)
     wall = max(2.4, float(mat["min_wall_mm"]) + 1.0)
-    env = compute_layout_envelope(board_id, attachments, (), clearance_mm=4.0)
-    w = round(env["size_mm"][0] + 2.0 * wall, 1)
-    l = round(env["size_mm"][1] + 2.0 * wall, 1)
-    h = round(max(26.0, env["size_mm"][2] + wall), 1)
+    is_xiao = board_id in XIAO_BOARD_IDS
+    has_lanyard = any(
+        "lanyard_eyelet" in (ACCESSORY_BY_ID.get(str(a.get("accessory_id") or "")) or {}).get("enclosure_hints", [])
+        or (ACCESSORY_BY_ID.get(str(a.get("accessory_id") or "")) or {}).get("shape_hint") == "cable_loop"
+        for a in attachments
+    )
+    has_coin_cell = any(
+        "ul4200a_m2_screw" in (ACCESSORY_BY_ID.get(str(a.get("accessory_id") or "")) or {}).get("enclosure_hints", [])
+        or (ACCESSORY_BY_ID.get(str(a.get("accessory_id") or "")) or {}).get("shape_hint") == "coin_cell_holder"
+        for a in attachments
+    )
+
+    env = compute_layout_envelope(board_id, attachments, (), clearance_mm=5.5 if is_xiao else 4.0)
+    w = round(env["size_mm"][0] + 2.0 * wall + (6.0 if is_xiao else 0.0), 1)
+    l = round(env["size_mm"][1] + 2.0 * wall + (6.0 if is_xiao else 0.0), 1)
+    h = round(max(24.0 if is_xiao else 26.0, env["size_mm"][2] + wall + 2.0), 1)
     cx, cy = float(env["center_mm"][0]), float(env["center_mm"][1])
+    corner_rad = round(min(w, l) * 0.42, 1) if shape_style == "puck" else 4.0
 
     features: List[Dict[str, Any]] = [
         {
             "id": f"ft_{uuid.uuid4().hex[:6]}",
-            "name": "Base Shell Enclosure",
+            "name": "Puck Shell Enclosure" if shape_style == "puck" else "Base Shell Enclosure",
             "kind": "shell_enclosure",
             "operation": "join",
             "enabled": True,
@@ -354,55 +371,103 @@ def build_pro_hardware_case_features(
             "position_mm": [cx, cy, 0.0],
             "rotation_deg": [0.0, 0.0, 0.0],
             "wall_mm": wall,
-            "corner_radius_mm": 4.0,
+            "corner_radius_mm": corner_rad,
         },
         {
             "id": f"ft_{uuid.uuid4().hex[:6]}",
-            "name": "USB / Power Port Cutout",
+            "name": "USB-C / Power Port Cutout",
             "kind": "rounded_box",
             "operation": "cut",
             "enabled": True,
-            "size_mm": [14.0, wall + 4.0, 9.0],
-            "position_mm": [0.0, cy + l * 0.5 - wall * 0.5, wall + 4.0],
+            "size_mm": [11.0 if is_xiao else 14.0, wall + 4.0, 6.5 if is_xiao else 9.0],
+            "position_mm": [0.0, cy + l * 0.5 - wall * 0.5, wall + (3.2 if is_xiao else 4.0)],
             "rotation_deg": [0.0, 0.0, 0.0],
             "corner_radius_mm": 1.5,
         },
         {
             "id": f"ft_{uuid.uuid4().hex[:6]}",
-            "name": "Side Cooling Vent Grille",
+            "name": "Acoustic / Cooling Vent Grille",
             "kind": "vent_grille_array",
             "operation": "cut",
             "enabled": True,
-            "size_mm": [min(36.0, l * 0.48), wall + 4.0, max(8.0, h * 0.42)],
+            "size_mm": [min(32.0, l * 0.44), wall + 4.0, max(7.0, h * 0.38)],
             "position_mm": [cx + w * 0.5 - wall * 0.5, cy, wall + 5.0],
             "rotation_deg": [0.0, 0.0, 90.0],
             "slot_count": 6,
         },
     ]
 
-    # Add M3 Heat-Set Insert bosses for up to 4 corner standoffs
+    # Collect occupied XY footprints so corner bosses never collide with electronics
     board = BOARD_PROFILES.get(board_id) or BOARD_PROFILES["microbit_v2"]
-    holes = (board.get("mounting_holes_mm") or [[-16.0, 16.5], [16.0, 16.5]])[:4]
-    for idx, hole in enumerate(holes):
+    b_dims = board.get("dimensions_mm") or [51.6, 42.0, 11.7]
+    occupied_rects: List[Tuple[float, float, float, float]] = [
+        (-float(b_dims[0]) * 0.5 - 2.0, float(b_dims[0]) * 0.5 + 2.0, -float(b_dims[1]) * 0.5 - 2.0, float(b_dims[1]) * 0.5 + 2.0)
+    ]
+    for att in attachments:
+        spec = ACCESSORY_BY_ID.get(str(att.get("accessory_id") or "")) or {}
+        dims = spec.get("dimensions_mm") or [24.0, 18.0, 8.0]
+        pos = att.get("position_mm") or [0.0, -34.0, 0.0]
+        px, py = float(pos[0]), float(pos[1])
+        aw, al = float(dims[0]), float(dims[1])
+        occupied_rects.append((px - aw * 0.5 - 2.5, px + aw * 0.5 + 2.5, py - al * 0.5 - 2.5, py + al * 0.5 + 2.5))
+
+    def _clear_of_parts(bx: float, by: float, r: float = 3.2) -> bool:
+        for min_x, max_x, min_y, max_y in occupied_rects:
+            if (bx + r) > min_x and (bx - r) < max_x and (by + r) > min_y and (by - r) < max_y:
+                return False
+        return True
+
+    if is_xiao:
+        inset_x = max(10.0, w * 0.5 - wall - 3.2)
+        inset_y = max(10.0, l * 0.5 - wall - 3.2)
+        candidate_holes = [
+            [cx - inset_x, cy - inset_y],
+            [cx + inset_x, cy - inset_y],
+            [cx - inset_x, cy + inset_y],
+            [cx + inset_x, cy + inset_y],
+        ]
+        boss_size = [5.4, 5.4, min(h - wall - 1.0, 5.5)]
+        boss_insert = "M2"
+    else:
+        candidate_holes = (board.get("mounting_holes_mm") or [[-16.0, 16.5], [16.0, 16.5]])[:4]
+        boss_size = [7.4, 7.4, 6.0]
+        boss_insert = "M3"
+
+    for idx, hole in enumerate(candidate_holes):
+        hx, hy = round(float(hole[0]), 1), round(float(hole[1]), 1)
+        if is_xiao and not _clear_of_parts(hx, hy, r=2.9):
+            continue
+        label = (
+            "UL 4200A M2 Captive Coin-Cell Screw Boss"
+            if (has_coin_cell and idx == 0)
+            else f"{boss_insert} Heat-Set Boss #{idx + 1}"
+        )
         features.append(
             {
                 "id": f"ft_{uuid.uuid4().hex[:6]}",
-                "name": f"M3 Heat-Set Boss #{idx + 1}",
+                "name": label,
                 "kind": "heat_set_boss",
                 "operation": "join",
                 "enabled": True,
-                "size_mm": [7.4, 7.4, 6.0],
-                "position_mm": [round(float(hole[0]), 1), round(float(hole[1]), 1), wall],
+                "size_mm": list(boss_size),
+                "position_mm": [hx, hy, wall],
                 "rotation_deg": [0.0, 0.0, 0.0],
-                "insert_size": "M3",
+                "insert_size": boss_insert,
             }
         )
 
-    # Add real sensor cutouts for attached Hiwonder modules (e.g. Ultrasonic twin eyes!)
+    added_hints: set[str] = set()
+    # Add real sensor & hardware cutouts for attached modules
     for att in attachments:
         acc_id = str(att.get("accessory_id") or "")
+        spec = ACCESSORY_BY_ID.get(acc_id) or {}
         att_id = str(att.get("id")).strip() if att.get("id") else None
         pos = att.get("position_mm") or [0.0, -34.0, 0.0]
+        px, py = float(pos[0]), float(pos[1])
+        hints = set(spec.get("enclosure_hints") or [])
+        shape_hint = str(spec.get("shape_hint") or "")
+        dims = spec.get("dimensions_mm") or [24.0, 20.0, 10.0]
+
         if acc_id == "hiwonder_ultrasonic_v56":
             for side, dx in (("Left", -12.8), ("Right", 12.8)):
                 features.append(
@@ -413,7 +478,7 @@ def build_pro_hardware_case_features(
                         "operation": "cut",
                         "enabled": True,
                         "size_mm": [16.6, 16.6, wall + 6.0],
-                        "position_mm": [round(float(pos[0]) + dx, 1), cy - l * 0.5 + wall * 0.5, wall + 9.0],
+                        "position_mm": [round(px + dx, 1), cy - l * 0.5 + wall * 0.5, wall + 9.0],
                         "rotation_deg": [90.0, 0.0, 0.0],
                         "linked_attachment_id": att_id,
                     }
@@ -427,12 +492,110 @@ def build_pro_hardware_case_features(
                     "operation": "cut",
                     "enabled": True,
                     "size_mm": [20.0, wall + 4.0, 10.0],
-                    "position_mm": [round(float(pos[0]), 1), cy - l * 0.5 + wall * 0.5, wall + 6.0],
+                    "position_mm": [round(px, 1), cy - l * 0.5 + wall * 0.5, wall + 6.0],
                     "rotation_deg": [0.0, 0.0, 0.0],
                     "slot_count": 4,
                     "linked_attachment_id": att_id,
                 }
             )
+
+        if ("acoustic_grille" in hints or shape_hint == "speaker_round") and f"spk_{acc_id}" not in added_hints:
+            added_hints.add(f"spk_{acc_id}")
+            spk_d = min(36.0, float(dims[0]) * 0.72)
+            wall_y = (cy - l * 0.5 + wall * 0.5) if py <= cy else (cy + l * 0.5 - wall * 0.5)
+            features.append(
+                {
+                    "id": f"ft_{uuid.uuid4().hex[:6]}",
+                    "name": f"Speaker Acoustic Grille ({int(float(dims[0]))}mm)",
+                    "kind": "vent_grille_array",
+                    "operation": "cut",
+                    "enabled": True,
+                    "size_mm": [round(spk_d, 1), wall + 4.0, max(6.0, min(12.0, h * 0.4))],
+                    "position_mm": [round(max(cx - w * 0.3, min(cx + w * 0.3, px)), 1), round(wall_y, 1), round(wall + max(5.0, h * 0.3), 1)],
+                    "rotation_deg": [0.0, 0.0, 0.0],
+                    "slot_count": 5,
+                    "linked_attachment_id": att_id,
+                }
+            )
+
+        if ("ribbon_slot" in hints or shape_hint == "fsr_strip") and "ribbon_slot" not in added_hints:
+            added_hints.add("ribbon_slot")
+            features.append(
+                {
+                    "id": f"ft_{uuid.uuid4().hex[:6]}",
+                    "name": "FSR Handle Flex-Ribbon Slot",
+                    "kind": "rounded_box",
+                    "operation": "cut",
+                    "enabled": True,
+                    "size_mm": [16.0, wall + 4.0, 2.8],
+                    "position_mm": [round(max(cx - w * 0.3, min(cx + w * 0.3, px)), 1), cy - l * 0.5 + wall * 0.5, wall + 2.5],
+                    "rotation_deg": [0.0, 0.0, 0.0],
+                    "corner_radius_mm": 0.9,
+                    "linked_attachment_id": att_id,
+                }
+            )
+
+        if "button_hole" in hints and "button_hole" not in added_hints:
+            added_hints.add("button_hole")
+            features.append(
+                {
+                    "id": f"ft_{uuid.uuid4().hex[:6]}",
+                    "name": "On/Off & Volume Button Port",
+                    "kind": "cylinder",
+                    "operation": "cut",
+                    "enabled": True,
+                    "size_mm": [7.2, 7.2, wall + 4.0],
+                    "position_mm": [cx - w * 0.5 + wall * 0.5, round(max(cy - l * 0.3, min(cy + l * 0.3, py)), 1), wall + 5.5],
+                    "rotation_deg": [0.0, 90.0, 0.0],
+                    "linked_attachment_id": att_id,
+                }
+            )
+
+        if "strap_slot" in hints and "strap_slot" not in added_hints:
+            added_hints.add("strap_slot")
+            for side_name, sx in (("Left", cx - w * 0.5 + wall * 0.5), ("Right", cx + w * 0.5 - wall * 0.5)):
+                features.append(
+                    {
+                        "id": f"ft_{uuid.uuid4().hex[:6]}",
+                        "name": f"Luggage Handle Strap Slot ({side_name})",
+                        "kind": "rounded_box",
+                        "operation": "cut",
+                        "enabled": True,
+                        "size_mm": [wall + 4.0, 20.0, 4.2],
+                        "position_mm": [round(sx, 1), round(cy, 1), wall + 2.0],
+                        "rotation_deg": [0.0, 0.0, 0.0],
+                        "corner_radius_mm": 1.2,
+                        "linked_attachment_id": att_id,
+                    }
+                )
+
+    if has_lanyard:
+        eye_x = round(cx - w * 0.5 + wall + 4.5, 1)
+        eye_y = round(cy + l * 0.5 - wall - 4.5, 1)
+        features.append(
+            {
+                "id": f"ft_{uuid.uuid4().hex[:6]}",
+                "name": "Luggage Tag Cable Loop Boss",
+                "kind": "cylinder",
+                "operation": "join",
+                "enabled": True,
+                "size_mm": [9.0, 9.0, round(min(h, 10.0), 1)],
+                "position_mm": [eye_x, eye_y, 0.0],
+                "rotation_deg": [0.0, 0.0, 0.0],
+            }
+        )
+        features.append(
+            {
+                "id": f"ft_{uuid.uuid4().hex[:6]}",
+                "name": "Luggage Tag Cable Loop Eyelet",
+                "kind": "cylinder",
+                "operation": "cut",
+                "enabled": True,
+                "size_mm": [4.5, 4.5, round(min(h + 2.0, 12.0), 1)],
+                "position_mm": [eye_x, eye_y, -0.5],
+                "rotation_deg": [0.0, 0.0, 0.0],
+            }
+        )
 
     return features
 

@@ -281,15 +281,17 @@ def probe_board_hardware(
     profile = BOARD_PROFILES.get(bid) or BOARD_PROFILES["microbit_v2"]
     deploy_mode = str(profile.get("deploy_mode") or "usb_micropython")
 
-    if bid == "xiao_mg24_sense":
+    if bid in {"xiao_mg24_sense", "xiao_esp32s3", "xiao_esp32s3_sense", "xiao_nrf52840", "esp32_cam_ov2640"}:
         live = get_xiao_live_state()
+        usb_ids = profile.get("usb_ids") or {}
+        vid_pid = f"{str(usb_ids.get('vid', '0x2886')).replace('0x', '')}:{str(usb_ids.get('pid', '0x0062')).replace('0x', '')}"
         return {
             "board_id": bid,
             "deploy_mode": deploy_mode,
             "connected": bool(live.get("connected")),
             "host_name": "MacBook USB Bridge" if live.get("connected") else "Local USB / WebSerial",
-            "serial_port": live.get("port") or "/dev/cu.usbmodem* (2886:0062)",
-            "usb_ids": profile.get("usb_ids"),
+            "serial_port": live.get("port") or f"/dev/cu.usbmodem* ({vid_pid})",
+            "usb_ids": usb_ids,
             "webserial_supported": True,
             "bridge_cmd": ".venv/bin/python -m src.bridge.mac_xiao_bridge",
             "live": live,
@@ -313,26 +315,62 @@ def probe_board_hardware(
 
 
 def build_xiao_platformio_zip(project: Dict[str, Any]) -> Tuple[bytes, str]:
-    """Build a ready-to-flash Arduino IDE + PlatformIO firmware archive for Seeed XIAO MG24 Sense."""
-    raw_name = str(project.get("name") or "xiao_mg24_prototype")
-    slug = "".join(c if c.isalnum() or c in "-_" else "_" for c in raw_name)[:40].strip("_") or "xiao_mg24_prototype"
-    code = str(project.get("code") or "// XIAO MG24 Sense Firmware\n")
+    """Build a ready-to-flash Arduino IDE + PlatformIO firmware archive for Seeed XIAO boards."""
+    bid = str(project.get("board_id") or "xiao_mg24_sense")
+    profile = BOARD_PROFILES.get(bid) or BOARD_PROFILES["xiao_mg24_sense"]
+    board_name = str(profile.get("name") or "Seeed Studio XIAO")
+    raw_name = str(project.get("name") or f"{bid}_prototype")
+    slug = "".join(c if c.isalnum() or c in "-_" else "_" for c in raw_name)[:40].strip("_") or f"{bid}_prototype"
+    code = str(project.get("code") or f"// {board_name} Firmware\n")
 
-    platformio_ini = (
-        "; Eigenia TwinScan Studio — PlatformIO Config for Seeed Studio XIAO MG24 Sense\n"
-        "[env:seeed_xiao_mg24_sense]\n"
-        "platform = https://github.com/Seeed-Studio/platform-siliconlabs.git\n"
-        "board = seeed_xiao_mg24_sense\n"
-        "framework = arduino\n"
-        "monitor_speed = 115200\n"
-    )
+    if bid in {"xiao_esp32s3", "xiao_esp32s3_sense"}:
+        platformio_ini = (
+            f"; Eigenia TwinScan Studio — PlatformIO Config for {board_name}\n"
+            "[env:seeed_xiao_esp32s3]\n"
+            "platform = espressif32\n"
+            "board = seeed_xiao_esp32s3\n"
+            "framework = arduino\n"
+            "monitor_speed = 115200\n"
+        )
+        usb_note = "`0x303A:0x1001` (`/dev/cu.usbmodem*` on macOS)"
+    elif bid == "esp32_cam_ov2640":
+        platformio_ini = (
+            "; Eigenia TwinScan Studio — PlatformIO Config for ESP32-CAM (OV2640)\n"
+            "[env:esp32cam]\n"
+            "platform = espressif32\n"
+            "board = esp32cam\n"
+            "framework = arduino\n"
+            "monitor_speed = 115200\n"
+        )
+        usb_note = "`0x1A86:0x7523` (USB-TTL UART @ 115200)"
+    elif bid == "xiao_nrf52840":
+        platformio_ini = (
+            "; Eigenia TwinScan Studio — PlatformIO Config for Seeed Studio XIAO nRF52840\n"
+            "[env:xiaoble]\n"
+            "platform = nordicnrf52\n"
+            "board = xiaoblesense\n"
+            "framework = arduino\n"
+            "monitor_speed = 115200\n"
+        )
+        usb_note = "`0x2886:0x8044` (`/dev/cu.usbmodem*` on macOS)"
+    else:
+        platformio_ini = (
+            "; Eigenia TwinScan Studio — PlatformIO Config for Seeed Studio XIAO MG24 Sense\n"
+            "[env:seeed_xiao_mg24_sense]\n"
+            "platform = https://github.com/Seeed-Studio/platform-siliconlabs.git\n"
+            "board = seeed_xiao_mg24_sense\n"
+            "framework = arduino\n"
+            "monitor_speed = 115200\n"
+        )
+        usb_note = "`0x2886:0x0062` (`/dev/cu.usbmodem*` on macOS)"
+
     instructions = (
-        f"# Flashing {raw_name} to Seeed Studio XIAO MG24 Sense\n\n"
-        "- **USB VID/PID:** `0x2886:0x0062` (`/dev/cu.usbmodem*` on macOS)\n"
-        "- **Option 1 (Arduino IDE):** Open `{slug}/{slug}.ino`, select **Seeed Studio XIAO MG24 Sense**, pick the USB serial port, and click Upload.\n"
+        f"# Flashing {raw_name} to {board_name}\n\n"
+        f"- **USB VID/PID:** {usb_note}\n"
+        "- **Option 1 (Arduino IDE):** Open `{slug}/{slug}.ino`, select **{board_name}**, pick the USB serial port, and click Upload.\n"
         "- **Option 2 (PlatformIO CLI):** Run `pio run -t upload` in this extracted folder.\n"
-        "- **Option 3 (TwinScan macOS Live Bridge):** Run `.venv/bin/python -m src.bridge.mac_xiao_bridge` to stream USB serial & IMU/Mic telemetry into `/microbit`.\n"
-    ).format(slug=slug)
+        "- **Option 3 (TwinScan macOS Live Bridge):** Run `.venv/bin/python -m src.bridge.mac_xiao_bridge` to stream USB serial & IMU telemetry into `/microbit`.\n"
+    ).format(slug=slug, board_name=board_name)
 
     zbuf = io.BytesIO()
     with zipfile.ZipFile(zbuf, "w", compression=zipfile.ZIP_DEFLATED) as zf:
@@ -340,4 +378,4 @@ def build_xiao_platformio_zip(project: Dict[str, Any]) -> Tuple[bytes, str]:
         zf.writestr("src/main.cpp", code)
         zf.writestr(f"{slug}/{slug}.ino", code)
         zf.writestr("FLASH_INSTRUCTIONS.md", instructions)
-    return zbuf.getvalue(), f"{slug}_xiao_mg24_firmware.zip"
+    return zbuf.getvalue(), f"{slug}_{bid}_firmware.zip"

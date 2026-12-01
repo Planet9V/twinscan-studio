@@ -381,7 +381,11 @@ export function computeBoardCameraPreset(
     BoardId,
     { dist: number; targetZ: number; minDistance: number; maxDistance: number }
   > = {
+    xiao_esp32s3: { dist: 0.56, targetZ: 0.25, minDistance: 1.2, maxDistance: 30 },
+    xiao_esp32s3_sense: { dist: 0.56, targetZ: 0.25, minDistance: 1.2, maxDistance: 30 },
     xiao_mg24_sense: { dist: 0.5, targetZ: 0.2, minDistance: 1.2, maxDistance: 30 },
+    xiao_nrf52840: { dist: 0.5, targetZ: 0.2, minDistance: 1.2, maxDistance: 30 },
+    esp32_cam_ov2640: { dist: 0.72, targetZ: 0.35, minDistance: 1.3, maxDistance: 34 },
     microbit_v2: { dist: 0.88, targetZ: 0.65, minDistance: 1.5, maxDistance: 40 },
     rpi_zero2w: { dist: 0.96, targetZ: 0.55, minDistance: 1.8, maxDistance: 45 },
     rpi5_16gb: { dist: 1.24, targetZ: 0.7, minDistance: 2.0, maxDistance: 55 },

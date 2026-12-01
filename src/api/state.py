@@ -160,6 +160,8 @@ class TwinScanRuntimeState:
             "openrouter_default_vision_model": s.openrouter_default_vision_model,
             "openrouter_secondary_vision_model": s.openrouter_secondary_vision_model,
             "openrouter_research_model": s.openrouter_research_model,
+            "perplexity_api_key": s.perplexity_api_key,
+            "perplexity_base_url": s.perplexity_base_url,
             "openrouter_embedding_model": s.openrouter_embedding_model,
             "neo4j_uri": s.neo4j_uri,
             "neo4j_user": s.neo4j_user,

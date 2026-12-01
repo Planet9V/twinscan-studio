@@ -36,6 +36,10 @@ from src.microbit.enclosure_cad import (
 from src.microbit.interface_rules import evaluate_interface_connection
 from src.microbit.print_materials import PRINT_MATERIALS, get_material
 from src.microbit.prototype_pack import build_prototype_summary, compute_power_budget
+from src.microbit.web_research import (
+    register_and_place_researched_component,
+    run_hardware_web_research,
+)
 from src.security.policy_gate import PolicyGate, wrap_untrusted_text
 
 MAX_LLM_RETRIES = 3
@@ -917,6 +921,8 @@ def execute_copilot_cli_command(
         reply = (
             "Hardware Lab CLI Commands:\n"
             "• /status — inspect everything currently on the 3D canvas\n"
+            "• /research <query or URL> — search the web via Perplexity/OpenRouter/DuckDuckGo for specs, schematics & code\n"
+            "• /research-add <module or URL> — research specs online, add custom 3D part & ERC-wire onto canvas\n"
             "• /add <part> [pin] — place & wire a component (e.g. /add ultrasonic, /add temp, /add servo P0)\n"
             "• /wire <part> <pin> — validate & connect a component pin via electrical rules\n"
             "• /move <part> <x> <y> [z] — move a 3D part to exact millimeter coordinates\n"
@@ -1175,19 +1181,146 @@ def execute_copilot_cli_command(
     return out
 
 
+def _format_research_reply(
+    report: Dict[str, Any],
+    placed: Optional[Dict[str, Any]] = None,
+) -> str:
+    """Format a structured HardwareResearchReport cleanly for the Co-Pilot chat stream."""
+    lines = [
+        f"[WEB RESEARCH · {report.get('provider', 'public_web')}:{report.get('model_used', 'auto')}]",
+        str(report.get("summary") or "Research complete."),
+    ]
+    notes = report.get("schematic_notes") or []
+    if notes:
+        lines.append("\nSchematic & Wiring Notes:\n" + "\n".join(f"• {n}" for n in notes[:4]))
+    comps = report.get("discovered_components") or []
+    if comps:
+        lines.append(
+            "\nDiscovered Modules:\n"
+            + "\n".join(
+                f"• {c['name']} ({c.get('dimensions_mm')} mm, {c.get('voltage_v')}V, {c.get('protocol')}, pin {c.get('recommended_pin')})"
+                for c in comps[:3]
+            )
+        )
+    if placed:
+        if placed.get("ok") and placed.get("attachment"):
+            att = placed["attachment"]
+            lines.append(
+                f"\n[ADDED TO CANVAS] {att['label']} wired to {att['pin']}"
+                + (f"/{att['secondary_pin']}" if att.get("secondary_pin") else "")
+                + f" @ {att.get('position_mm')} mm."
+            )
+        else:
+            reasons = "; ".join((placed.get("verdict") or {}).get("reasons") or ["Wiring conflict"])
+            lines.append(f"\n[REGISTERED ONLY] Added to Part Library, ERC blocked placement: {reasons}")
+    cites = report.get("citations") or []
+    if cites:
+        lines.append("\nSources:\n" + "\n".join(f"• {c.get('title')}: {c.get('url')}" for c in cites[:4]))
+    return "\n".join(lines)
+
+
 async def run_microbit_copilot_turn(
     *,
     project: Dict[str, Any],
     user_message: str,
     openrouter_api_key: Optional[str] = None,
     openrouter_model: str = "google/gemini-2.5-flash",
+    openrouter_research_model: str = "perplexity/sonar-pro",
+    perplexity_api_key: Optional[str] = None,
+    perplexity_base_url: str = "https://api.perplexity.ai",
+    research_model: Optional[str] = None,
     canvas_context: Optional[Dict[str, Any]] = None,
     policy_gate: Optional[PolicyGate] = None,
     lease_id: Optional[str] = None,
     rag_context: Optional[Sequence[Dict[str, Any]]] = None,
 ) -> Dict[str, Any]:
     """Run one conversational AI Co-Pilot or CLI turn with PolicyGate & bounded ToolRegistry."""
-    if user_message.strip().startswith("/"):
+    stripped = user_message.strip()
+    board_id = str(project.get("board_id") or "microbit_v2")
+
+    if stripped.startswith("/"):
+        parts = stripped.split(maxsplit=1)
+        cmd = parts[0].lower()
+        arg_str = parts[1].strip() if len(parts) > 1 else ""
+        if cmd in {"/research", "/search", "/find", "/lookup", "/perplexity", "/research-add", "/add-web"}:
+            if not arg_str:
+                res = execute_copilot_cli_command(
+                    project,
+                    "/help",
+                    canvas_context=canvas_context,
+                    policy_gate=policy_gate,
+                    lease_id=lease_id,
+                )
+                res["assistant_reply"] = "Usage: /research <query or URL> or /research-add <component or URL>"
+                return res
+
+            is_auto_add = cmd in {"/research-add", "/add-web"}
+            report = await run_hardware_web_research(
+                query=arg_str,
+                board_id=board_id,
+                mode="component" if is_auto_add else "auto",
+                research_model=research_model,
+                openrouter_api_key=openrouter_api_key,
+                openrouter_research_model=openrouter_research_model,
+                perplexity_api_key=perplexity_api_key,
+                perplexity_base_url=perplexity_base_url,
+            )
+            attachments = [dict(a) for a in (project.get("attachments") or [])]
+            sim_rules = _sanitize_sim_rules(project.get("sim_rules") or [])
+            placed_res: Optional[Dict[str, Any]] = None
+            client_action: Optional[str] = None
+            if is_auto_add and report.get("discovered_components"):
+                placed_res = register_and_place_researched_component(
+                    project,
+                    report["discovered_components"][0],
+                )
+                attachments = placed_res["attachments"]
+                client_action = "refresh_catalog"
+
+            reply = _format_research_reply(report, placed=placed_res)
+            tool_trace: List[Dict[str, Any]] = []
+            if policy_gate is not None:
+                gate_res = policy_gate.evaluate(
+                    f"cli:{cmd.lstrip('/')}",
+                    "mutate_sim" if is_auto_add else "read",
+                    actor="human_cli",
+                    project_id=str(project.get("id") or "") or None,
+                    lease_id=lease_id,
+                    args_summary=arg_str[:160],
+                )
+                tool_trace.append(
+                    {
+                        "tool": f"cli:{cmd}",
+                        "decision": gate_res["decision"],
+                        "risk_tier": gate_res["risk_tier"],
+                        "summary": f"{report.get('provider')}:{report.get('model_used')} -> {len(report.get('discovered_components') or [])} module(s)",
+                        "duration_ms": 0.0,
+                        "ok": True,
+                    }
+                )
+            code = compile_rules_to_board_code(
+                attachments,
+                sim_rules,
+                board_id=board_id,
+                project_name=str(project.get("name") or "Prototype"),
+            )
+            out_cli: Dict[str, Any] = {
+                "assistant_reply": reply,
+                "attachments": attachments,
+                "sim_rules": sim_rules,
+                "enclosure_config": sanitize_enclosure_config(project.get("enclosure_config")),
+                "custom_shapes": sanitize_custom_shapes(project.get("custom_shapes")),
+                "code": code,
+                "provider": f"web_research:{report.get('provider', 'public_web')}",
+                "client_action": client_action,
+                "tool_trace": tool_trace,
+                "pending_approvals": [],
+                "research_report": report,
+            }
+            if placed_res is not None:
+                out_cli["accessories"] = list(MICROBIT_ACCESSORIES)
+            return out_cli
+
         return execute_copilot_cli_command(
             project,
             user_message,
@@ -1197,12 +1330,37 @@ async def run_microbit_copilot_turn(
         )
 
     if not openrouter_api_key:
+        low_msg = stripped.lower()
+        if any(kw in low_msg for kw in ("research", "datasheet", "find module", "look up", "lookup", "search web", "perplexity")) or "http://" in low_msg or "https://" in low_msg:
+            report = await run_hardware_web_research(
+                query=stripped,
+                board_id=board_id,
+                mode="auto",
+                research_model=research_model,
+                openrouter_api_key=openrouter_api_key,
+                openrouter_research_model=openrouter_research_model,
+                perplexity_api_key=perplexity_api_key,
+                perplexity_base_url=perplexity_base_url,
+            )
+            sim_rules = _sanitize_sim_rules(project.get("sim_rules") or [])
+            return {
+                "assistant_reply": _format_research_reply(report),
+                "attachments": [dict(a) for a in (project.get("attachments") or [])],
+                "sim_rules": sim_rules,
+                "enclosure_config": sanitize_enclosure_config(project.get("enclosure_config")),
+                "custom_shapes": sanitize_custom_shapes(project.get("custom_shapes")),
+                "code": project.get("code") or compile_rules_to_board_code(project.get("attachments") or [], sim_rules, board_id=board_id, project_name=str(project.get("name") or "Prototype")),
+                "provider": f"web_research:{report.get('provider', 'public_web')}",
+                "client_action": None,
+                "tool_trace": [],
+                "pending_approvals": [],
+                "research_report": report,
+            }
         fb = apply_deterministic_copilot_fallback(project, user_message)
         fb.setdefault("tool_trace", [])
         fb.setdefault("pending_approvals", [])
         return fb
 
-    board_id = str(project.get("board_id") or "microbit_v2")
     board = BOARD_PROFILES.get(board_id) or BOARD_PROFILES["microbit_v2"]
     registry = TwinScanToolRegistry(policy_gate or PolicyGate())
     working_proj: Dict[str, Any] = {
@@ -1273,6 +1431,7 @@ async def run_microbit_copilot_turn(
 
     tool_trace: List[Dict[str, Any]] = []
     pending_approvals: List[Dict[str, Any]] = []
+    latest_research_report: Optional[Dict[str, Any]] = None
     final_reply = ""
     last_client_action: Optional[str] = None
 
@@ -1360,14 +1519,50 @@ async def run_microbit_copilot_turn(
                     targs = json.loads(fn.get("arguments") or "{}")
                 except Exception:
                     targs = {}
-                exec_res = registry.execute_hardware_tool(
-                    tname,
-                    targs if isinstance(targs, dict) else {},
-                    working_proj,
-                    actor="ai_copilot",
-                    lease_id=lease_id,
-                )
-                working_proj = exec_res["project"]
+                if tname == "research_web":
+                    args_dict = targs if isinstance(targs, dict) else {}
+                    q = str(args_dict.get("query") or user_message)
+                    focus = str(args_dict.get("focus") or "auto")
+                    latest_research_report = await run_hardware_web_research(
+                        query=q,
+                        board_id=board_id,
+                        mode=focus,
+                        research_model=research_model,
+                        openrouter_api_key=openrouter_api_key,
+                        openrouter_research_model=openrouter_research_model,
+                        perplexity_api_key=perplexity_api_key,
+                        perplexity_base_url=perplexity_base_url,
+                    )
+                    if policy_gate is not None:
+                        gate_r = policy_gate.evaluate(
+                            "research_web",
+                            "read",
+                            actor="ai_copilot",
+                            project_id=str(project.get("id") or "") or None,
+                            lease_id=lease_id,
+                            args_summary=q[:160],
+                        )
+                        dec = gate_r["decision"]
+                    else:
+                        dec = "permit"
+                    exec_res = {
+                        "ok": True,
+                        "decision": dec,
+                        "risk_tier": "read",
+                        "summary": f"Web research ({latest_research_report.get('provider')}) found {len(latest_research_report.get('discovered_components') or [])} module(s).",
+                        "duration_ms": 1.0,
+                        "project": working_proj,
+                        "data": latest_research_report,
+                    }
+                else:
+                    exec_res = registry.execute_hardware_tool(
+                        tname,
+                        targs if isinstance(targs, dict) else {},
+                        working_proj,
+                        actor="ai_copilot",
+                        lease_id=lease_id,
+                    )
+                    working_proj = exec_res["project"]
                 if exec_res.get("client_action"):
                     last_client_action = exec_res["client_action"]
                 if exec_res.get("pending_approval"):
@@ -1411,6 +1606,7 @@ async def run_microbit_copilot_turn(
                 "client_action": last_client_action,
                 "tool_trace": tool_trace,
                 "pending_approvals": pending_approvals,
+                **({"research_report": latest_research_report} if latest_research_report else {}),
             }
     except Exception as exc:
         sys.stderr.write(f"[microbit.copilot] Tool-calling loop warning: {exc}\n")

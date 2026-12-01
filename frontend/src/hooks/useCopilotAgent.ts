@@ -1,24 +1,36 @@
 "use client";
 
-import { useCallback, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import {
+  addResearchedComponentToCanvas,
   chatWithMicrobitCopilot,
+  getResearchModels,
   runProjectVisualReview,
+  runProjectWebResearch,
   type CopilotToolStep,
+  type HardwareResearchReport,
+  type MicrobitAccessorySpec,
   type MicrobitProject,
   type PendingApprovalRequest,
+  type ResearchModelOption,
+  type ResearchedComponentSpec,
   type VisualCriticReport,
 } from "@/lib/microbitApi";
 import { grantJitLease, type JitLease } from "@/lib/policyApi";
 
 interface UseCopilotAgentOptions {
   project: MicrobitProject | null;
-  onProjectUpdated: (proj: MicrobitProject, notice: string, clientAction?: string | null) => void;
+  onProjectUpdated: (
+    proj: MicrobitProject,
+    notice: string,
+    clientAction?: string | null,
+    accessories?: MicrobitAccessorySpec[]
+  ) => void;
   onSnapshotForUndo?: (proj: MicrobitProject) => void;
   onError: (msg: string) => void;
 }
 
-/** Headless container hook managing Co-Pilot chat, tool traces, visual critic & JIT approval leases. */
+/** Headless container hook managing Co-Pilot chat, live web research, tool traces, visual critic & JIT approval leases. */
 export function useCopilotAgent({
   project,
   onProjectUpdated,
@@ -33,6 +45,25 @@ export function useCopilotAgent({
   const [visualReport, setVisualReport] = useState<VisualCriticReport | null>(null);
   const [visualBusy, setVisualBusy] = useState(false);
   const [lastReplayMessage, setLastReplayMessage] = useState<string>("");
+  const [researchModel, setResearchModel] = useState<string>("auto");
+  const [researchModels, setResearchModels] = useState<ResearchModelOption[]>([]);
+  const [researchReport, setResearchReport] = useState<HardwareResearchReport | null>(null);
+  const [researchBusy, setResearchBusy] = useState(false);
+  const [addingResearchedKey, setAddingResearchedKey] = useState<string | null>(null);
+
+  useEffect(() => {
+    let active = true;
+    void getResearchModels()
+      .then((res) => {
+        if (active && res.models?.length) setResearchModels(res.models);
+      })
+      .catch(() => {
+        // use empty fallback until backend responds
+      });
+    return () => {
+      active = false;
+    };
+  }, []);
 
   const sendMessage = useCallback(
     async (
@@ -55,7 +86,8 @@ export function useCopilotAgent({
           project.id,
           msg,
           canvasContext,
-          leaseIdOverride ?? activeLease?.lease_id
+          leaseIdOverride ?? activeLease?.lease_id,
+          researchModel
         );
         if (res.tool_trace?.length) {
           setToolTrace(res.tool_trace);
@@ -63,12 +95,16 @@ export function useCopilotAgent({
         if (res.pending_approvals?.length) {
           setPendingApproval(res.pending_approvals[0]);
         }
+        if (res.research_report) {
+          setResearchReport(res.research_report);
+        }
         onProjectUpdated(
           res.project,
           msg.startsWith("/")
             ? `CLI executed: ${msg}`
             : "AI Co-Pilot updated your 3D Twin, schematic wiring, CAD & code!",
-          res.client_action
+          res.client_action,
+          res.accessories
         );
       } catch (err) {
         onError(err instanceof Error ? err.message : "AI Co-Pilot turn failed.");
@@ -76,7 +112,64 @@ export function useCopilotAgent({
         setChatBusy(false);
       }
     },
-    [chatInput, project, chatBusy, activeLease, onSnapshotForUndo, onProjectUpdated, onError]
+    [chatInput, project, chatBusy, activeLease, researchModel, onSnapshotForUndo, onProjectUpdated, onError]
+  );
+
+  const runDirectResearch = useCallback(
+    async (queryOverride?: string) => {
+      const q = (queryOverride ?? chatInput).trim();
+      if (!q || !project || researchBusy) return;
+      if (!queryOverride) setChatInput("");
+      setResearchBusy(true);
+      try {
+        const res = await runProjectWebResearch(project.id, {
+          query: q,
+          mode: "auto",
+          research_model: researchModel,
+          auto_add: false,
+        });
+        setResearchReport(res.report);
+        onProjectUpdated(
+          res.project,
+          `Researched '${q}' via ${res.report.provider}:${res.report.model_used}`,
+          null,
+          res.accessories
+        );
+      } catch (err) {
+        onError(err instanceof Error ? err.message : "Web research failed.");
+      } finally {
+        setResearchBusy(false);
+      }
+    },
+    [chatInput, project, researchBusy, researchModel, onProjectUpdated, onError]
+  );
+
+  const addResearchedPart = useCallback(
+    async (comp: ResearchedComponentSpec) => {
+      if (!project || addingResearchedKey) return;
+      onSnapshotForUndo?.(project);
+      setAddingResearchedKey(comp.name);
+      try {
+        const res = await addResearchedComponentToCanvas(project.id, comp);
+        if (!res.ok) {
+          const reasons = (res.verdict?.reasons || []).join("; ") || "ERC check blocked placement.";
+          onError(`Registered '${comp.name}' in library, but canvas wiring failed: ${reasons}`);
+          onProjectUpdated(res.project, `Registered '${comp.name}' in Part Library.`, null, res.accessories);
+          return;
+        }
+        onProjectUpdated(
+          res.project,
+          `Added & wired '${comp.name}' on ${res.attachment?.pin || comp.recommended_pin || "board"}!`,
+          "refresh_cad",
+          res.accessories
+        );
+      } catch (err) {
+        onError(err instanceof Error ? err.message : "Failed adding researched part to canvas.");
+      } finally {
+        setAddingResearchedKey(null);
+      }
+    },
+    [project, addingResearchedKey, onSnapshotForUndo, onProjectUpdated, onError]
   );
 
   const approvePendingLease = useCallback(
@@ -137,7 +230,16 @@ export function useCopilotAgent({
     visualReport,
     setVisualReport,
     visualBusy,
+    researchModel,
+    setResearchModel,
+    researchModels,
+    researchReport,
+    setResearchReport,
+    researchBusy,
+    addingResearchedKey,
     sendMessage,
+    runDirectResearch,
+    addResearchedPart,
     approvePendingLease,
     runVisualReview,
   };

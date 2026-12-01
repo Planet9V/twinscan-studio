@@ -19,6 +19,8 @@ class Settings(BaseSettings):
     openrouter_secondary_vision_model: str = "qwen/qwen2.5-vl-72b-instruct"
     openrouter_research_model: str = "perplexity/sonar-pro"
     openrouter_embedding_model: str = "openai/text-embedding-3-small"
+    perplexity_api_key: str = ""
+    perplexity_base_url: str = "https://api.perplexity.ai"
     embedding_dimensions: int = 1536
 
     database_url: str = ""

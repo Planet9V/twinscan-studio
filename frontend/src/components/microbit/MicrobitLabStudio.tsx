@@ -15,6 +15,7 @@ import {
   Cpu,
   Download,
   ExternalLink,
+  Globe,
   HelpCircle,
   Layout,
   Loader2,
@@ -87,6 +88,7 @@ import {
   type WorkspacePanelId,
 } from "@/lib/workspaceLayout";
 import { AgentTraceCard } from "@/components/shared/AgentTraceCard";
+import { CopilotResearchCard } from "@/components/microbit/CopilotResearchCard";
 import { StepUpApprovalModal } from "@/components/shared/StepUpApprovalModal";
 import { ProactiveFixBanner } from "@/components/shared/ProactiveFixBanner";
 import { useCopilotAgent } from "@/hooks/useCopilotAgent";
@@ -1135,16 +1137,28 @@ export function MicrobitLabStudio(): React.JSX.Element {
     visualReport,
     setVisualReport,
     visualBusy,
+    researchModel,
+    setResearchModel,
+    researchModels,
+    researchReport,
+    setResearchReport,
+    researchBusy,
+    addingResearchedKey,
     sendMessage,
+    runDirectResearch,
+    addResearchedPart,
     approvePendingLease,
     runVisualReview,
   } = useCopilotAgent({
     project,
     onSnapshotForUndo: pushUndoSnapshot,
     onError: (msg) => setError(msg),
-    onProjectUpdated: (updatedProj, msg, clientAction) => {
+    onProjectUpdated: (updatedProj, msg, clientAction, nextAccessories) => {
       setProject(updatedProj);
       setCodeDraft(updatedProj.code);
+      if (nextAccessories?.length) {
+        setCatalog((prev) => (prev ? { ...prev, accessories: nextAccessories } : prev));
+      }
       setNotice(msg);
       if (clientAction === "export_stl") {
         void handleExportStl();
@@ -1156,6 +1170,8 @@ export function MicrobitLabStudio(): React.JSX.Element {
         void getPrototypeSummary(updatedProj.id).then((ps) => setPrototypeSummary(ps)).catch(() => {});
       } else if (clientAction === "download_pack") {
         void handleExportPrototypeZip();
+      } else if (clientAction === "refresh_catalog") {
+        void getMicrobitCatalog().then((cat) => setCatalog(cat)).catch(() => {});
       }
       const latestRule = updatedProj.sim_rules?.[updatedProj.sim_rules.length - 1];
       if (latestRule?.led_icon) setSimLedIcon(latestRule.led_icon);
@@ -1333,6 +1349,31 @@ export function MicrobitLabStudio(): React.JSX.Element {
             </span>
           )}
         </div>
+        <div className="flex items-center gap-1.5 font-mono text-[10px]">
+          <Globe className="h-3 w-3 shrink-0 text-cyan-400" />
+          <span className="shrink-0 text-slate-400">Research:</span>
+          <select
+            aria-label="Select Co-Pilot Web Research Model"
+            value={researchModel}
+            onChange={(e) => setResearchModel(e.target.value)}
+            className="h-6 min-w-0 flex-1 rounded border border-white/15 bg-slate-900 px-1.5 text-[10px] text-slate-200 focus:border-cyan-400 focus:outline-none"
+          >
+            {(researchModels.length
+              ? researchModels
+              : [
+                  { id: "auto", label: "Auto (Perplexity / OpenRouter / Public Web)" },
+                  { id: "perplexity/sonar-pro", label: "Perplexity: Sonar Pro (OpenRouter)" },
+                  { id: "perplexity/sonar-deep-research", label: "Perplexity: Sonar Deep Research (OpenRouter)" },
+                  { id: "pplx-direct:sonar-pro", label: "Perplexity API Direct: sonar-pro" },
+                  { id: "public_web", label: "Public Web Live Search (No API Key)" },
+                ]
+            ).map((opt) => (
+              <option key={opt.id} value={opt.id}>
+                {opt.label}
+              </option>
+            ))}
+          </select>
+        </div>
       </div>
 
       {rightTab === "chat" ? (
@@ -1365,6 +1406,17 @@ export function MicrobitLabStudio(): React.JSX.Element {
             onClear={() => setToolTrace([])}
           />
           <div className="min-h-0 flex-1 space-y-2.5 overflow-y-auto pr-1">
+            <CopilotResearchCard
+              report={researchReport}
+              addingKey={addingResearchedKey}
+              onAddComponent={(comp) => void addResearchedPart(comp)}
+              onLoadCode={(code, fname) => {
+                setCodeDraft(code);
+                setRightTab("code");
+                setNotice(`Loaded researched ${fname || "driver"} into Code Editor!`);
+              }}
+              onDismiss={() => setResearchReport(null)}
+            />
             {(project.chat_history || []).length === 0 ? (
               <div className="space-y-2.5 rounded-xl border border-cyan-500/20 bg-cyan-950/15 p-3 text-xs text-slate-300">
                 <div className="font-semibold text-cyan-300">AI Co-Pilot &amp; Hardware Lab CLI</div>
@@ -1402,16 +1454,16 @@ export function MicrobitLabStudio(): React.JSX.Element {
                 </div>
               ))
             )}
-            {chatBusy && (
+            {(chatBusy || researchBusy) && (
               <div className="flex items-center gap-2 rounded-xl border border-cyan-500/30 bg-slate-900 px-3 py-2 text-xs text-cyan-300">
                 <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                Reading canvas &amp; updating 3D twin...
+                {researchBusy ? "Searching web & datasheets via Perplexity / Public Web..." : "Reading canvas & updating 3D twin..."}
               </div>
             )}
           </div>
           <div className="shrink-0 space-y-2 border-t border-white/10 pt-2">
             <div className="flex flex-wrap gap-1 font-mono text-[10px]">
-              {["/status", "/add ultrasonic", "/enclosure auto", "/stl", "/help"].map((cli) => (
+              {["/status", "/research BME280", "/research-add VL53L0X", "/enclosure auto", "/help"].map((cli) => (
                 <button
                   key={cli}
                   type="button"
@@ -1427,18 +1479,29 @@ export function MicrobitLabStudio(): React.JSX.Element {
                 e.preventDefault();
                 void handleSendChat();
               }}
-              className="flex gap-2"
+              className="flex gap-1.5"
             >
               <Input
                 value={chatInput}
                 onChange={(e) => setChatInput(e.target.value)}
-                placeholder="> Type /status, /wire, /enclosure or ask AI..."
+                placeholder="> /research <module/URL>, /research-add, /wire or ask..."
                 className="h-9 bg-slate-900 font-mono text-xs"
               />
               <Button
+                type="button"
+                size="sm"
+                variant="outline"
+                disabled={chatBusy || researchBusy || !chatInput.trim()}
+                onClick={() => void runDirectResearch()}
+                title="Live Web Research (Perplexity / OpenRouter / DuckDuckGo & GitHub)"
+                className="h-9 border-cyan-500/40 px-2.5 text-cyan-200 hover:bg-cyan-950/60 cursor-pointer"
+              >
+                <Globe className="h-3.5 w-3.5" />
+              </Button>
+              <Button
                 type="submit"
                 size="sm"
-                disabled={chatBusy || !chatInput.trim()}
+                disabled={chatBusy || researchBusy || !chatInput.trim()}
                 className="h-9 bg-cyan-600 px-3 text-white hover:bg-cyan-500 cursor-pointer"
               >
                 <Send className="h-3.5 w-3.5" />

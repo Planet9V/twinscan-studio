@@ -33,6 +33,8 @@ RECOMMENDED_VISION_IDS = (
 RECOMMENDED_RESEARCH_IDS = (
     "perplexity/sonar-pro",
     "perplexity/sonar",
+    "perplexity/sonar-reasoning-pro",
+    "perplexity/sonar-deep-research",
     "google/gemini-2.5-flash:online",
     "google/gemini-2.5-pro:online",
 )
@@ -464,6 +466,42 @@ def build_curated_fallback_catalog() -> List[Dict[str, Any]]:
                 "context_length": 200_000,
                 "architecture": {"input_modalities": ["text"], "output_modalities": ["text"]},
                 "pricing": {"prompt": "0.000003", "completion": "0.000015", "web_search": "0.005"},
+            },
+            False,
+            "web-research",
+        ),
+        (
+            {
+                "id": "perplexity/sonar",
+                "name": "Perplexity: Sonar",
+                "description": "Fast live internet search for modules, pinouts, and embedded code.",
+                "context_length": 127_072,
+                "architecture": {"input_modalities": ["text"], "output_modalities": ["text"]},
+                "pricing": {"prompt": "0.000001", "completion": "0.000001", "web_search": "0.005"},
+            },
+            False,
+            "web-research",
+        ),
+        (
+            {
+                "id": "perplexity/sonar-reasoning-pro",
+                "name": "Perplexity: Sonar Reasoning Pro",
+                "description": "Multi-step chain-of-thought web research for schematics and bus compatibility.",
+                "context_length": 128_000,
+                "architecture": {"input_modalities": ["text"], "output_modalities": ["text"]},
+                "pricing": {"prompt": "0.000002", "completion": "0.000008", "web_search": "0.005"},
+            },
+            False,
+            "web-research",
+        ),
+        (
+            {
+                "id": "perplexity/sonar-deep-research",
+                "name": "Perplexity: Sonar Deep Research",
+                "description": "Exhaustive multi-source equipment, datasheet, and firmware research synthesis.",
+                "context_length": 128_000,
+                "architecture": {"input_modalities": ["text"], "output_modalities": ["text"]},
+                "pricing": {"prompt": "0.000002", "completion": "0.000008", "web_search": "0.005"},
             },
             False,
             "web-research",

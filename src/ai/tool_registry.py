@@ -241,6 +241,25 @@ class TwinScanToolRegistry:
                 handler=self._tool_create_custom_part,
             ),
             ToolSpec(
+                name="research_web",
+                domain="hardware",
+                risk_tier="read",
+                description="Search the live internet (Perplexity Sonar / OpenRouter / DuckDuckGo & GitHub) for hardware modules, datasheets, schematics, pinouts, and board code examples.",
+                parameters_schema={
+                    "type": "object",
+                    "properties": {
+                        "query": {"type": "string", "description": "Component name, sensor IC, question, or datasheet URL."},
+                        "focus": {
+                            "type": "string",
+                            "enum": ["auto", "component", "schematic", "code"],
+                            "default": "auto",
+                        },
+                    },
+                    "required": ["query"],
+                },
+                handler=self._tool_research_web,
+            ),
+            ToolSpec(
                 name="request_deploy",
                 domain="hardware",
                 risk_tier="privileged_hw",
@@ -602,6 +621,19 @@ class TwinScanToolRegistry:
     def _tool_create_custom_part(self, args: Dict[str, Any], project: Dict[str, Any]) -> Dict[str, Any]:
         spec = add_custom_component(args)
         return {"ok": True, "summary": f"Created custom part '{spec['name']}' ({spec['dimensions_mm']} mm).", "data": spec}
+
+    def _tool_research_web(self, args: Dict[str, Any], project: Dict[str, Any]) -> Dict[str, Any]:
+        from src.microbit.web_research import synthesize_deterministic_research
+
+        query = str(args.get("query") or "").strip()
+        focus = str(args.get("focus") or "auto")
+        board_id = str(project.get("board_id") or "microbit_v2")
+        rep = synthesize_deterministic_research(query, board_id, [], mode=focus)
+        return {
+            "ok": True,
+            "summary": f"Researched '{query}' ({len(rep.get('discovered_components') or [])} module spec(s)).",
+            "data": rep,
+        }
 
     def _tool_request_deploy(self, args: Dict[str, Any], project: Dict[str, Any]) -> Dict[str, Any]:
         return {

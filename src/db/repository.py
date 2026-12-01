@@ -30,6 +30,8 @@ MANAGED_SETTING_SPECS: List[dict[str, Any]] = [
     {"key": "openrouter_default_vision_model", "is_secret": False, "category": "vision", "description": "Primary Vision VLM for nameplate & tag extraction"},
     {"key": "openrouter_secondary_vision_model", "is_secret": False, "category": "vision", "description": "Secondary Vision VLM for Dual-Model Consensus"},
     {"key": "openrouter_research_model", "is_secret": False, "category": "vision", "description": "Web-grounded OpenRouter model for Pass-3 direct equipment research"},
+    {"key": "perplexity_api_key", "is_secret": True, "category": "vision", "description": "Optional Fernet-encrypted direct Perplexity Sonar API key (api.perplexity.ai) for Hardware Co-Pilot live web research"},
+    {"key": "perplexity_base_url", "is_secret": False, "category": "vision", "description": "Perplexity OpenAI-compatible API base URL"},
     {"key": "openrouter_embedding_model", "is_secret": False, "category": "vision", "description": "Embedding model for PostgreSQL 18 pgvector halfvec index"},
     {"key": "fal_api_key", "is_secret": True, "category": "vision", "description": "Optional Fernet-encrypted fal.ai API key for Overwatch ROI super-resolution"},
     {"key": "fal_upscale_model", "is_secret": False, "category": "vision", "description": "fal.ai ROI upscale model (fal-ai/esrgan or fal-ai/clarity-upscaler)"},

@@ -141,6 +141,23 @@ class CopilotChatRequest(BaseModel):
     message: str = Field(..., min_length=1, max_length=1500)
     canvas_context: Optional[Dict[str, Any]] = Field(default=None)
     lease_id: Optional[str] = Field(default=None, max_length=64)
+    research_model: Optional[str] = Field(default=None, max_length=96)
+
+
+class HardwareResearchRequest(BaseModel):
+    """Direct web research request for modules, schematics, specs, and board code."""
+
+    query: str = Field(..., min_length=2, max_length=600)
+    mode: str = Field(default="auto", max_length=32)
+    research_model: Optional[str] = Field(default=None, max_length=96)
+    auto_add: bool = Field(default=False)
+
+
+class AddResearchedComponentRequest(BaseModel):
+    """Payload to register a researched module spec and wire it onto the 3D canvas."""
+
+    component: Dict[str, Any]
+    pin: Optional[str] = Field(default=None, max_length=24)
 
 
 class DeployCodeRequest(BaseModel):
@@ -260,11 +277,17 @@ async def chat_with_microbit_copilot(
     if proj is None:
         raise HTTPException(status_code=404, detail="micro:bit project not found.")
 
+    from src.app.config import get_settings
+
     runtime = getattr(request.app.state, "runtime", None)
     repo = getattr(request.app.state, "twin_repo", None) or getattr(runtime, "repo", None)
     raw_settings = (repo.get_settings_raw() if (repo is not None and hasattr(repo, "get_settings_raw")) else {}) or {}
-    or_key = str(raw_settings.get("openrouter_api_key") or "").strip() or None
-    or_model = str(raw_settings.get("openrouter_model") or "google/gemini-2.5-flash").strip()
+    cfg = get_settings()
+    or_key = str(raw_settings.get("openrouter_api_key") or getattr(cfg, "openrouter_api_key", "") or "").strip() or None
+    or_model = str(raw_settings.get("openrouter_default_vision_model") or raw_settings.get("openrouter_model") or "google/gemini-2.5-flash").strip()
+    or_res_model = str(raw_settings.get("openrouter_research_model") or getattr(cfg, "openrouter_research_model", "perplexity/sonar-pro")).strip()
+    pplx_key = str(raw_settings.get("perplexity_api_key") or getattr(cfg, "perplexity_api_key", "") or "").strip() or None
+    pplx_base = str(raw_settings.get("perplexity_base_url") or getattr(cfg, "perplexity_base_url", "https://api.perplexity.ai")).strip()
     policy_gate = get_policy_gate(request)
     rag_context = (
         get_knowledge_store(request).retrieve_context(
@@ -281,6 +304,10 @@ async def chat_with_microbit_copilot(
         user_message=payload.message,
         openrouter_api_key=or_key,
         openrouter_model=or_model,
+        openrouter_research_model=or_res_model,
+        perplexity_api_key=pplx_key,
+        perplexity_base_url=pplx_base,
+        research_model=payload.research_model,
         canvas_context=payload.canvas_context,
         policy_gate=policy_gate,
         lease_id=payload.lease_id,
@@ -301,13 +328,161 @@ async def chat_with_microbit_copilot(
     proj["chat_history"] = history[-30:]
 
     saved = store.save_project(proj)
-    return {
+    out_chat: Dict[str, Any] = {
         "ok": True,
         "assistant_reply": res["assistant_reply"],
         "provider": res.get("provider"),
         "client_action": res.get("client_action"),
         "tool_trace": res.get("tool_trace") or [],
         "pending_approvals": res.get("pending_approvals") or [],
+        "research_report": res.get("research_report"),
+        "project": saved,
+    }
+    if "accessories" in res:
+        out_chat["accessories"] = res["accessories"]
+    return out_chat
+
+
+@router.get("/research/models")
+async def list_hardware_research_models(request: Request) -> Dict[str, Any]:
+    """List supported Perplexity Direct, OpenRouter Perplexity/Online, and Public Web research models."""
+    from src.app.config import get_settings
+    from src.microbit.web_research import RESEARCH_MODEL_OPTIONS
+
+    runtime = getattr(request.app.state, "runtime", None)
+    repo = getattr(request.app.state, "twin_repo", None) or getattr(runtime, "repo", None)
+    raw_settings = (repo.get_settings_raw() if (repo is not None and hasattr(repo, "get_settings_raw")) else {}) or {}
+    cfg = get_settings()
+    or_key = str(raw_settings.get("openrouter_api_key") or getattr(cfg, "openrouter_api_key", "") or "").strip()
+    pplx_key = str(raw_settings.get("perplexity_api_key") or getattr(cfg, "perplexity_api_key", "") or "").strip()
+    return {
+        "ok": True,
+        "models": RESEARCH_MODEL_OPTIONS,
+        "providers": {
+            "openrouter_configured": bool(or_key and or_key != "your_openrouter_api_key_here"),
+            "perplexity_direct_configured": bool(pplx_key and pplx_key != "your_perplexity_api_key_here"),
+            "public_web_enabled": True,
+        },
+    }
+
+
+@router.post("/projects/{project_id}/research")
+async def run_project_hardware_research(
+    request: Request,
+    project_id: str,
+    payload: HardwareResearchRequest,
+) -> Dict[str, Any]:
+    """Run live internet research via Perplexity Direct, OpenRouter Perplexity, or Public Web."""
+    from src.api.routes_policy import get_policy_gate
+    from src.app.config import get_settings
+    from src.microbit.ai_copilot import compile_rules_to_board_code
+    from src.microbit.web_research import (
+        register_and_place_researched_component,
+        run_hardware_web_research,
+    )
+
+    store = _get_store(request)
+    proj = store.get_project(project_id)
+    if proj is None:
+        raise HTTPException(status_code=404, detail="Hardware project not found.")
+
+    runtime = getattr(request.app.state, "runtime", None)
+    repo = getattr(request.app.state, "twin_repo", None) or getattr(runtime, "repo", None)
+    raw_settings = (repo.get_settings_raw() if (repo is not None and hasattr(repo, "get_settings_raw")) else {}) or {}
+    cfg = get_settings()
+    or_key = str(raw_settings.get("openrouter_api_key") or getattr(cfg, "openrouter_api_key", "") or "").strip() or None
+    or_res_model = str(raw_settings.get("openrouter_research_model") or getattr(cfg, "openrouter_research_model", "perplexity/sonar-pro")).strip()
+    pplx_key = str(raw_settings.get("perplexity_api_key") or getattr(cfg, "perplexity_api_key", "") or "").strip() or None
+    pplx_base = str(raw_settings.get("perplexity_base_url") or getattr(cfg, "perplexity_base_url", "https://api.perplexity.ai")).strip()
+
+    gate = get_policy_gate(request)
+    if gate is not None:
+        gate.evaluate(
+            "research_web",
+            "read",
+            actor="hardware_lab_ui",
+            project_id=project_id,
+            args_summary=payload.query[:160],
+        )
+
+    board_id = str(proj.get("board_id") or "microbit_v2")
+    report = await run_hardware_web_research(
+        query=payload.query,
+        board_id=board_id,
+        mode=payload.mode,
+        research_model=payload.research_model,
+        openrouter_api_key=or_key,
+        openrouter_research_model=or_res_model,
+        perplexity_api_key=pplx_key,
+        perplexity_base_url=pplx_base,
+    )
+
+    placed: Optional[Dict[str, Any]] = None
+    saved = proj
+    if payload.auto_add and report.get("discovered_components"):
+        placed = register_and_place_researched_component(proj, report["discovered_components"][0])
+        if placed.get("ok"):
+            proj["attachments"] = placed["attachments"]
+            proj["code"] = compile_rules_to_board_code(
+                proj["attachments"],
+                proj.get("sim_rules") or [],
+                board_id=board_id,
+                project_name=str(proj.get("name") or "Prototype"),
+            )
+            saved = store.save_project(proj)
+
+    return {
+        "ok": True,
+        "report": report,
+        "placed": placed,
+        "accessories": MICROBIT_ACCESSORIES,
+        "project": saved,
+    }
+
+
+@router.post("/projects/{project_id}/research/add-component")
+async def add_researched_component_to_project(
+    request: Request,
+    project_id: str,
+    payload: AddResearchedComponentRequest,
+) -> Dict[str, Any]:
+    """Register a researched module in the custom library and wire it onto the active 3D canvas."""
+    from src.api.routes_policy import get_policy_gate
+    from src.microbit.ai_copilot import compile_rules_to_board_code
+    from src.microbit.web_research import register_and_place_researched_component
+
+    store = _get_store(request)
+    proj = store.get_project(project_id)
+    if proj is None:
+        raise HTTPException(status_code=404, detail="Hardware project not found.")
+
+    gate = get_policy_gate(request)
+    if gate is not None:
+        gate.evaluate(
+            "research:add_component",
+            "mutate_sim",
+            actor="hardware_lab_ui",
+            project_id=project_id,
+            args_summary=str(payload.component.get("name") or "")[:120],
+        )
+
+    res = register_and_place_researched_component(proj, payload.component, pin_override=payload.pin)
+    board_id = str(proj.get("board_id") or "microbit_v2")
+    if res.get("ok"):
+        proj["attachments"] = res["attachments"]
+        proj["code"] = compile_rules_to_board_code(
+            proj["attachments"],
+            proj.get("sim_rules") or [],
+            board_id=board_id,
+            project_name=str(proj.get("name") or "Prototype"),
+        )
+    saved = store.save_project(proj)
+    return {
+        "ok": bool(res.get("ok")),
+        "component": res.get("component"),
+        "attachment": res.get("attachment"),
+        "verdict": res.get("verdict"),
+        "accessories": MICROBIT_ACCESSORIES,
         "project": saved,
     }
 

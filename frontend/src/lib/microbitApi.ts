@@ -807,6 +807,111 @@ export interface VisualCriticReport {
   provider: string;
 }
 
+export interface ResearchCitation {
+  title: string;
+  url: string;
+  snippet: string;
+}
+
+export interface ResearchedComponentSpec {
+  name: string;
+  category: string;
+  dimensions_mm: [number, number, number];
+  voltage_v: number;
+  current_ma: number;
+  unit_cost_usd: number;
+  protocol: string;
+  i2c_address?: string | null;
+  recommended_pin?: string;
+  color_hex?: string;
+  summary: string;
+}
+
+export interface ResearchCodeExample {
+  language: string;
+  filename: string;
+  code: string;
+}
+
+export interface HardwareResearchReport {
+  ok: boolean;
+  query: string;
+  board_id: string;
+  mode: string;
+  provider: string;
+  model_used: string;
+  summary: string;
+  schematic_notes: string[];
+  code_example: ResearchCodeExample;
+  discovered_components: ResearchedComponentSpec[];
+  citations: ResearchCitation[];
+}
+
+export interface ResearchModelOption {
+  id: string;
+  label: string;
+  provider: string;
+  description: string;
+}
+
+export async function getResearchModels(): Promise<{
+  ok: boolean;
+  models: ResearchModelOption[];
+  providers: {
+    openrouter_configured: boolean;
+    perplexity_direct_configured: boolean;
+    public_web_enabled: boolean;
+  };
+}> {
+  return mbReq("/api/microbit/research/models");
+}
+
+export async function runProjectWebResearch(
+  projectId: string,
+  payload: {
+    query: string;
+    mode?: string;
+    research_model?: string;
+    auto_add?: boolean;
+  }
+): Promise<{
+  ok: boolean;
+  report: HardwareResearchReport;
+  placed?: {
+    ok: boolean;
+    component?: MicrobitAccessorySpec;
+    attachment?: MicrobitAttachment | null;
+    verdict?: ConnectionValidationResult;
+  } | null;
+  accessories: MicrobitAccessorySpec[];
+  project: MicrobitProject;
+}> {
+  return mbReq(`/api/microbit/projects/${encodeURIComponent(projectId)}/research`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload),
+  });
+}
+
+export async function addResearchedComponentToCanvas(
+  projectId: string,
+  component: ResearchedComponentSpec,
+  pin?: string
+): Promise<{
+  ok: boolean;
+  component?: MicrobitAccessorySpec;
+  attachment?: MicrobitAttachment | null;
+  verdict?: ConnectionValidationResult;
+  accessories: MicrobitAccessorySpec[];
+  project: MicrobitProject;
+}> {
+  return mbReq(`/api/microbit/projects/${encodeURIComponent(projectId)}/research/add-component`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ component, pin: pin || undefined }),
+  });
+}
+
 export async function chatWithMicrobitCopilot(
   projectId: string,
   message: string,
@@ -815,14 +920,17 @@ export async function chatWithMicrobitCopilot(
     render_mode?: string;
     selected_attachment_id?: string | null;
   },
-  leaseId?: string | null
+  leaseId?: string | null,
+  researchModel?: string | null
 ): Promise<{
   ok: boolean;
   assistant_reply: string;
   provider?: string;
-  client_action?: "export_stl" | "deploy" | "refresh_cad" | "download_pack" | null;
+  client_action?: "export_stl" | "deploy" | "refresh_cad" | "download_pack" | "refresh_catalog" | null;
   tool_trace?: CopilotToolStep[];
   pending_approvals?: PendingApprovalRequest[];
+  research_report?: HardwareResearchReport | null;
+  accessories?: MicrobitAccessorySpec[];
   project: MicrobitProject;
 }> {
   return mbReq(`/api/microbit/projects/${encodeURIComponent(projectId)}/chat`, {
@@ -832,6 +940,7 @@ export async function chatWithMicrobitCopilot(
       message,
       canvas_context: canvasContext,
       lease_id: leaseId || undefined,
+      research_model: researchModel || undefined,
     }),
   });
 }

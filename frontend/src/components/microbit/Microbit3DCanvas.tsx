@@ -13,6 +13,7 @@ import { OutputPass } from "three/examples/jsm/postprocessing/OutputPass.js";
 import { SMAAPass } from "three/examples/jsm/postprocessing/SMAAPass.js";
 import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
 import { ViewHelper } from "three/examples/jsm/helpers/ViewHelper.js";
+import { computeBoardCameraPreset, type CameraViewKind } from "@/lib/workspaceLayout";
 import {
   buildPbrAccessory,
   buildPbrControllerBoard,
@@ -36,7 +37,9 @@ import type {
 export type RenderMaterialMode = "solid" | "translucent" | "wireframe";
 
 export interface Microbit3DHandle {
-  setView: (view: "front" | "back" | "iso" | "top") => void;
+  setView: (view: CameraViewKind) => void;
+  fitView: () => void;
+  zoomBy: (factor: number) => void;
   playMotionPulse: (kind: "lift" | "tilt_left" | "tilt_right" | "shake") => void;
 }
 
@@ -266,18 +269,35 @@ export const Microbit3DCanvas = React.forwardRef<Microbit3DHandle, Microbit3DCan
     const targetServoRadRef = useRef<number>(0);
     const motionPulseRef = useRef<{ kind: string; t: number } | null>(null);
 
+    const applyPresetToCamera = (view: CameraViewKind) => {
+      const cam = cameraRef.current;
+      const ctrl = controlsRef.current;
+      if (!cam || !ctrl) return;
+      const preset = computeBoardCameraPreset(boardId, view);
+      cam.position.set(...preset.position);
+      ctrl.target.set(...preset.target);
+      ctrl.minDistance = preset.minDistance;
+      ctrl.maxDistance = preset.maxDistance;
+      ctrl.update();
+    };
+
+    const zoomCameraBy = (factor: number) => {
+      const cam = cameraRef.current;
+      const ctrl = controlsRef.current;
+      if (!cam || !ctrl) return;
+      const offset = cam.position.clone().sub(ctrl.target);
+      const dist = offset.length();
+      if (dist <= 0.001) return;
+      const clamped = Math.max(ctrl.minDistance, Math.min(ctrl.maxDistance, dist * factor));
+      offset.setLength(clamped);
+      cam.position.copy(ctrl.target).add(offset);
+      ctrl.update();
+    };
+
     useImperativeHandle(ref, () => ({
-      setView: (view) => {
-        const cam = cameraRef.current;
-        const ctrl = controlsRef.current;
-        if (!cam || !ctrl) return;
-        if (view === "top") cam.position.set(0, 12.5, 0.01);
-        else if (view === "front") cam.position.set(0, 4.2, 10.2);
-        else if (view === "back") cam.position.set(0, 4.2, -10.2);
-        else cam.position.set(6.8, 7.6, 8.6);
-        ctrl.target.set(0, 0.2, 0.8);
-        ctrl.update();
-      },
+      setView: (view) => applyPresetToCamera(view),
+      fitView: () => applyPresetToCamera("iso"),
+      zoomBy: (factor) => zoomCameraBy(factor),
       playMotionPulse: (kind) => {
         motionPulseRef.current = { kind, t: 0 };
       },
@@ -333,8 +353,9 @@ export const Microbit3DCanvas = React.forwardRef<Microbit3DHandle, Microbit3DCan
       scene.fog = new THREE.FogExp2("#070b14", 0.012);
       sceneRef.current = scene;
 
-      const camera = new THREE.PerspectiveCamera(40, width / height, 0.1, 140);
-      camera.position.set(6.8, 7.6, 8.6);
+      const initPreset = computeBoardCameraPreset(boardId, "iso");
+      const camera = new THREE.PerspectiveCamera(40, width / height, 0.1, 160);
+      camera.position.set(...initPreset.position);
       cameraRef.current = camera;
 
       const renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: "high-performance" });
@@ -402,14 +423,16 @@ export const Microbit3DCanvas = React.forwardRef<Microbit3DHandle, Microbit3DCan
       workbench.receiveShadow = true;
       scene.add(workbench);
 
-      // Damped Studio OrbitControls
+      // Damped Studio OrbitControls (board-aware framing & screen-space CAD panning)
       const controls = new OrbitControls(camera, renderer.domElement);
       controls.enableDamping = true;
       controls.dampingFactor = 0.07;
+      controls.screenSpacePanning = true;
+      controls.zoomSpeed = 1.15;
       controls.maxPolarAngle = Math.PI * 0.485;
-      controls.minDistance = 4;
-      controls.maxDistance = 32;
-      controls.target.set(0, 0.2, 0.8);
+      controls.minDistance = initPreset.minDistance;
+      controls.maxDistance = initPreset.maxDistance;
+      controls.target.set(...initPreset.target);
       controls.update();
       controlsRef.current = controls;
 
@@ -1436,7 +1459,48 @@ export const Microbit3DCanvas = React.forwardRef<Microbit3DHandle, Microbit3DCan
         <div className="pointer-events-none absolute top-2 left-2 rounded border border-white/10 bg-slate-950/75 px-2 py-0.5 font-mono text-[9px] text-slate-300 backdrop-blur">
           {caliperMode
             ? "3D Caliper Mode · Click 2 Surfaces to Measure (mm)"
-            : "Studio PBR · Direct Plane Drag · Hold Alt = Free Move"}
+            : "Orbit: Drag · Pan: Right/Shift+Drag · Zoom: Scroll · Move Part: Drag"}
+        </div>
+
+        {/* Floating On-Canvas Camera & Manipulation Control Pod */}
+        <div
+          onPointerDown={(e) => e.stopPropagation()}
+          className="absolute bottom-11 left-2.5 z-20 flex flex-wrap items-center gap-1 rounded-lg border border-white/15 bg-slate-950/85 p-1 font-mono text-[10px] text-slate-200 shadow-lg backdrop-blur-md"
+        >
+          <button
+            type="button"
+            onClick={() => zoomCameraBy(0.8)}
+            title="Zoom In"
+            className="rounded border border-white/10 bg-slate-900 px-2 py-0.5 font-bold hover:border-cyan-400 hover:text-cyan-300 cursor-pointer"
+          >
+            +
+          </button>
+          <button
+            type="button"
+            onClick={() => zoomCameraBy(1.25)}
+            title="Zoom Out"
+            className="rounded border border-white/10 bg-slate-900 px-2 py-0.5 font-bold hover:border-cyan-400 hover:text-cyan-300 cursor-pointer"
+          >
+            -
+          </button>
+          <button
+            type="button"
+            onClick={() => applyPresetToCamera("iso")}
+            title="Fit active board to viewport"
+            className="rounded border border-cyan-500/40 bg-cyan-950/60 px-2 py-0.5 font-semibold text-cyan-200 hover:bg-cyan-900/70 cursor-pointer"
+          >
+            Fit
+          </button>
+          {(["iso", "top", "front", "back"] as const).map((view) => (
+            <button
+              key={view}
+              type="button"
+              onClick={() => applyPresetToCamera(view)}
+              className="rounded px-1.5 py-0.5 uppercase text-slate-300 hover:bg-white/10 hover:text-white cursor-pointer"
+            >
+              {view}
+            </button>
+          ))}
         </div>
       </div>
     );

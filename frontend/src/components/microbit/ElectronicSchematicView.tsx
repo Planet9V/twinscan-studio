@@ -510,7 +510,7 @@ export function ElectronicSchematicView({
   ]);
 
   return (
-    <div className="flex flex-col overflow-hidden rounded-lg border border-white/10 bg-[#060a12]">
+    <div className="flex h-full min-h-[460px] flex-col overflow-hidden rounded-lg border border-white/10 bg-[#060a12]">
       {/* EDA Layer & Auto-Layout Toolbar */}
       <div className="flex flex-wrap items-center justify-between gap-2 border-b border-white/10 bg-[#0d1526] px-3 py-1.5 font-mono text-[10px]">
         <div className="flex flex-wrap items-center gap-1.5">
@@ -620,7 +620,7 @@ export function ElectronicSchematicView({
       )}
 
       {/* Draggable, Snappable Orthogonal EDA Schematic Canvas */}
-      <div className="h-[460px] w-full">
+      <div className="min-h-[380px] flex-1 w-full">
         <ReactFlow
           nodes={nodes}
           edges={edges}

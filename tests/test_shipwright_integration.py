@@ -24,8 +24,10 @@ from src.integrations.shipwright_auth import (
     sign_shipwright_webhook,
     verify_shipwright_jwt,
 )
+from src.integrations.shipwright_envelope import build_hardware_envelope_v2
 from src.microbit.design_importer import assemble_design_blueprint, parse_design_document
 from src.microbit.project_store import MicrobitProjectStore
+from src.microbit.prototype_pack import build_prototype_summary
 from src.security.policy_gate import PolicyGate
 from tests.test_design_file_importer import BAGGAGE_PRO_DUO_SPEC
 
@@ -121,7 +123,23 @@ def test_shipwright_envelope_sync_jobs_and_snapmaker_3mf(monkeypatch: pytest.Mon
     env = env_res.json()["envelope"]
     assert env["schema_version"] == "hardware.envelope/v2"
     assert len(env["units"]) == 2
-    assert env["economics"]["total_prototype_cost_usd"] > 0
+    assert env["units"][0]["bom"][0]["role"] == "mcu"
+    assert env["units"][0]["bom"][0]["cost_usd"] > 0
+    assert env["units"][1]["bom"][0]["role"] == "mcu"
+    assert env["units"][1]["bom"][0]["cost_usd"] > 0
+    for unit in env["units"]:
+        unit_cost_rollup = unit["unit_cost_rollup"]
+        assert unit_cost_rollup["prototype_bom_usd"] > 0
+        assert unit_cost_rollup["filament_cost_usd"] > 0
+        assert unit_cost_rollup["total_prototype_unit_usd"] == pytest.approx(
+            round(unit_cost_rollup["prototype_bom_usd"] + unit_cost_rollup["filament_cost_usd"], 2),
+            abs=1e-6,
+        )
+    assert env["economics"]["total_prototype_cost_usd"] > 25.0
+    assert env["economics"]["total_prototype_cost_usd"] == pytest.approx(
+        round(sum(u["unit_cost_rollup"]["total_prototype_unit_usd"] for u in env["units"]), 2),
+        abs=1e-6,
+    )
     assert "T2" in env["units"][0]["mechanics"]["toolhead_map"]
 
     # 4. Bidirectional envelope sync & optimistic lock check
@@ -181,3 +199,50 @@ def test_shipwright_envelope_sync_jobs_and_snapmaker_3mf(monkeypatch: pytest.Mon
     assert cjson["verified_count"] == 1
     assert cjson["results"][0]["status"] == "verified"
     assert len(cjson["results"][0]["citations"]) == 1
+
+
+def test_shipwright_envelope_bom_cost_rollup_no_double_counting() -> None:
+    """Verify MCU + BOM costs match compute_engineering_bom without double-counting the 3D Print row."""
+    import asyncio
+
+    _client, _app, store = _make_client()
+    bp = asyncio.run(parse_design_document(BAGGAGE_PRO_DUO_SPEC, filename="baggage_claims_pro_duo.md"))
+    built = assemble_design_blueprint(store, bp, build_enclosures=True, generate_firmware=True)
+    proj_a, proj_b = built["created_projects"][0], built["created_projects"][1]
+
+    env = build_hardware_envelope_v2(store, proj_a["id"], include_siblings=True)
+    summary_a = build_prototype_summary(proj_a)
+    summary_b = build_prototype_summary(proj_b)
+
+    unit_a, unit_b = env["units"][0], env["units"][1]
+    assert unit_a["bom"][0]["cost_usd"] == pytest.approx(7.50, abs=0.01)
+    assert unit_b["bom"][0]["cost_usd"] == pytest.approx(9.16, abs=0.01)
+
+    # Total unit cost equals compute_engineering_bom total_cost_usd (3D Print row counted once, not twice)
+    assert unit_a["unit_cost_rollup"]["total_prototype_unit_usd"] == pytest.approx(
+        summary_a["bom"]["total_cost_usd"], abs=0.01
+    )
+    assert unit_b["unit_cost_rollup"]["total_prototype_unit_usd"] == pytest.approx(
+        summary_b["bom"]["total_cost_usd"], abs=0.01
+    )
+    assert unit_a["unit_cost_rollup"]["prototype_bom_usd"] < unit_a["unit_cost_rollup"]["total_prototype_unit_usd"]
+    assert unit_b["unit_cost_rollup"]["prototype_bom_usd"] < unit_b["unit_cost_rollup"]["total_prototype_unit_usd"]
+    assert env["economics"]["total_prototype_cost_usd"] == pytest.approx(
+        round(summary_a["bom"]["total_cost_usd"] + summary_b["bom"]["total_cost_usd"], 2),
+        abs=0.01,
+    )
+    assert env["economics"]["total_prototype_cost_usd"] > 25.0
+
+    # Project without CAD features still rolls up MCU + accessory costs + fallback filament cost
+    bare = store.create_project(name="Bare Sensor Bench Rig", board_id="xiao_esp32s3")
+    bare["attachments"] = [
+        {"id": "att_1", "accessory_id": "oled_ssd1306", "label": "OLED", "pin": "D4"}
+    ]
+    bare = store.save_project(bare)
+    bare_env = build_hardware_envelope_v2(store, bare["id"], include_siblings=False)
+    bare_unit = bare_env["units"][0]
+    assert bare_unit["bom"][0]["cost_usd"] == pytest.approx(7.50, abs=0.01)
+    assert bare_unit["bom"][1]["cost_usd"] == pytest.approx(5.50, abs=0.01)
+    assert bare_unit["unit_cost_rollup"]["prototype_bom_usd"] == pytest.approx(13.00, abs=0.01)
+    assert bare_unit["unit_cost_rollup"]["filament_cost_usd"] == pytest.approx(0.55, abs=0.01)
+    assert bare_unit["unit_cost_rollup"]["total_prototype_unit_usd"] == pytest.approx(13.55, abs=0.01)

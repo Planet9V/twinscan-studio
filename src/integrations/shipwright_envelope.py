@@ -8,7 +8,11 @@ from typing import Any, Dict, List, Optional
 
 from src.microbit.cad_kernel import check_cad_collisions, evaluate_cad_document
 from src.microbit.catalog import ACCESSORY_BY_ID, BOARD_PROFILES, validate_project_wiring
-from src.microbit.prototype_pack import build_prototype_summary
+from src.microbit.prototype_pack import (
+    _ACCESSORY_POWER_AND_COST,
+    _BOARD_POWER_AND_COST,
+    build_prototype_summary,
+)
 
 SCHEMA_VERSION = "hardware.envelope/v2"
 
@@ -54,6 +58,15 @@ def _infer_toolhead_map(project: Dict[str, Any]) -> Dict[str, str]:
 
 
 def _unit_payload_from_project(project: Dict[str, Any]) -> Dict[str, Any]:
+    """Build a single ``hardware.envelope/v2`` unit payload with live BOM & filament rollup.
+
+    Args:
+        project: Persisted hardware project dictionary from ``MicrobitProjectStore``.
+
+    Returns:
+        Canonical unit dictionary containing BOM, wiring, ERC, mechanics, behavior,
+        and non-double-counted ``unit_cost_rollup`` figures.
+    """
     board_id = str(project.get("board_id") or "xiao_esp32s3")
     board = BOARD_PROFILES.get(board_id) or {}
     attachments = list(project.get("attachments") or [])
@@ -65,6 +78,30 @@ def _unit_payload_from_project(project: Dict[str, Any]) -> Dict[str, Any]:
         wiring = validate_project_wiring(attachments, board_id=board_id)
 
     summary = build_prototype_summary(project)
+    summary_bom = dict(summary.get("bom") or {})
+    summary_bom_items: List[Dict[str, Any]] = list(summary_bom.get("items") or [])
+
+    controller_row = next(
+        (
+            item
+            for item in summary_bom_items
+            if str(item.get("item_id") or "") == "ELEC-00"
+            or str(item.get("category") or "").strip().lower() == "controller"
+        ),
+        None,
+    )
+    if controller_row is not None and (
+        controller_row.get("unit_cost_usd") is not None
+        or controller_row.get("total_cost_usd") is not None
+    ):
+        mcu_cost_usd = float(
+            controller_row.get("unit_cost_usd")
+            if controller_row.get("unit_cost_usd") is not None
+            else controller_row.get("total_cost_usd")
+        )
+    else:
+        mcu_cost_usd = float((_BOARD_POWER_AND_COST.get(board_id) or {}).get("unit_cost_usd") or 0.0)
+
     bom_items: List[Dict[str, Any]] = []
     if board:
         bom_items.append(
@@ -73,7 +110,7 @@ def _unit_payload_from_project(project: Dict[str, Any]) -> Dict[str, Any]:
                 "name": board.get("name", board_id),
                 "role": "mcu",
                 "qty": 1,
-                "cost_usd": float(summary.get("bom", {}).get("board_cost_usd", 0.0) or 0.0),
+                "cost_usd": round(mcu_cost_usd, 2),
                 "dims_mm": list(board.get("dimensions_mm") or [21.0, 17.8, 7.2]),
                 "in_stock": bool(board.get("in_stock", False)),
                 "claim_ids": [],
@@ -83,13 +120,16 @@ def _unit_payload_from_project(project: Dict[str, Any]) -> Dict[str, Any]:
     for att in attachments:
         acc_id = str(att.get("accessory_id") or "")
         spec = ACCESSORY_BY_ID.get(acc_id) or {}
+        acc_cost_raw = spec.get("unit_cost_usd")
+        if acc_cost_raw is None:
+            acc_cost_raw = (_ACCESSORY_POWER_AND_COST.get(acc_id) or {}).get("unit_cost_usd")
         bom_items.append(
             {
                 "item_id": acc_id,
                 "name": str(att.get("label") or spec.get("name") or acc_id),
                 "role": str(spec.get("category") or "module"),
                 "qty": 1,
-                "cost_usd": float(spec.get("unit_cost_usd") or 0.0),
+                "cost_usd": round(float(acc_cost_raw or 0.0), 2),
                 "dims_mm": list(spec.get("dimensions_mm") or [20.0, 15.0, 6.0]),
                 "in_stock": bool(spec.get("in_stock", False)),
                 "claim_ids": [],
@@ -108,25 +148,73 @@ def _unit_payload_from_project(project: Dict[str, Any]) -> Dict[str, Any]:
         for att in attachments
     ]
 
-    # Estimate enclosure outer bounds & filament grams cleanly via CSG doc or fallback config
+    # Estimate enclosure outer bounds & filament grams cleanly via DFM / CSG doc or fallback config
     outer_dims = [
         float(enclosure_cfg.get("width_mm") or 54.0),
         float(enclosure_cfg.get("depth_mm") or 38.0),
         float(enclosure_cfg.get("height_mm") or 18.0),
     ]
     filament_g = 22.0
-    try:
-        mesh, dfm, _ = evaluate_cad_document(cad_doc, board_id=board_id)
-        if len(mesh.faces) > 0:
-            ext = (mesh.bounds[1] - mesh.bounds[0]).tolist()
-            outer_dims = [round(float(ext[0]), 2), round(float(ext[1]), 2), round(float(ext[2]), 2)]
-        filament_g = float(dfm.get("estimated_filament_g") or filament_g)
-    except Exception:
-        pass
+    dfm: Optional[Dict[str, Any]] = summary.get("dfm") if isinstance(summary.get("dfm"), dict) else None
+    if dfm is not None:
+        bbox = dfm.get("bounding_box_mm")
+        if isinstance(bbox, list) and len(bbox) == 3:
+            outer_dims = [round(float(bbox[0]), 2), round(float(bbox[1]), 2), round(float(bbox[2]), 2)]
+        raw_mass = dfm.get("mass_g") if dfm.get("mass_g") is not None else dfm.get("estimated_filament_g")
+        if raw_mass is not None and float(raw_mass) > 0:
+            filament_g = float(raw_mass)
+    elif any(f.get("enabled", True) for f in (cad_doc.get("features") or [])):
+        try:
+            mesh, eval_dfm, _ = evaluate_cad_document(cad_doc, board_id=board_id)
+            dfm = eval_dfm
+            if len(mesh.faces) > 0:
+                ext = (mesh.bounds[1] - mesh.bounds[0]).tolist()
+                outer_dims = [round(float(ext[0]), 2), round(float(ext[1]), 2), round(float(ext[2]), 2)]
+            raw_mass = eval_dfm.get("mass_g") if eval_dfm.get("mass_g") is not None else eval_dfm.get("estimated_filament_g")
+            if raw_mass is not None and float(raw_mass) > 0:
+                filament_g = float(raw_mass)
+        except Exception:
+            pass
 
     col_report = check_cad_collisions(project)
-    total_proto_cost = round(float(summary.get("bom", {}).get("total_usd", 0.0) or 0.0), 2)
-    filament_cost_usd = round(filament_g * 0.025, 2)
+
+    # Separate 3D-print filament row from hardware BOM rows so filament is never double-counted
+    if summary_bom_items:
+        print_rows = [
+            item
+            for item in summary_bom_items
+            if str(item.get("category") or "").strip().lower() == "3d print"
+            or str(item.get("item_id") or "").strip().upper() == "CAD-01"
+        ]
+        non_print_rows = [item for item in summary_bom_items if item not in print_rows]
+        prototype_bom_usd = round(
+            sum(float(item.get("total_cost_usd") or 0.0) for item in non_print_rows),
+            2,
+        )
+        print_bom_usd = round(
+            sum(float(item.get("total_cost_usd") or 0.0) for item in print_rows),
+            2,
+        )
+    else:
+        print_rows = []
+        print_bom_usd = 0.0
+        raw_total = summary_bom.get("total_cost_usd")
+        if raw_total is not None:
+            prototype_bom_usd = round(float(raw_total), 2)
+        else:
+            prototype_bom_usd = round(
+                sum(float(item.get("cost_usd") or 0.0) * float(item.get("qty") or 1) for item in bom_items),
+                2,
+            )
+
+    if print_rows:
+        filament_cost_usd = print_bom_usd
+    elif isinstance(dfm, dict) and dfm.get("estimated_cost_usd") is not None:
+        filament_cost_usd = round(float(dfm["estimated_cost_usd"]), 2)
+    else:
+        filament_cost_usd = round(filament_g * 0.025, 2)
+
+    total_prototype_unit_usd = round(prototype_bom_usd + filament_cost_usd, 2)
 
     fam = project.get("product_family") or {}
     raw_unit_id = str(fam.get("unit_role") or fam.get("unit_label") or fam.get("role") or project.get("id") or "unit_1")
@@ -158,9 +246,9 @@ def _unit_payload_from_project(project: Dict[str, Any]) -> Dict[str, Any]:
             "code_sha256": _canonical_sha256(project.get("code") or ""),
         },
         "unit_cost_rollup": {
-            "prototype_bom_usd": total_proto_cost,
+            "prototype_bom_usd": prototype_bom_usd,
             "filament_cost_usd": filament_cost_usd,
-            "total_prototype_unit_usd": round(total_proto_cost + filament_cost_usd, 2),
+            "total_prototype_unit_usd": total_prototype_unit_usd,
             "fba_small_standard_compliant": min(outer_dims) <= 19.0,
         },
     }

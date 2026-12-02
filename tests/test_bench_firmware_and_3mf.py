@@ -249,9 +249,12 @@ def test_delivered_three_bench_units_platformio_zips_and_wiring_sheets() -> None
         ini_a = zf.read("platformio.ini").decode("utf-8")
         cpp_a = zf.read("src/main.cpp").decode("utf-8")
         md_a = zf.read("WIRING_AND_BRINGUP.md").decode("utf-8")
+        assert "platform = espressif32@6.9.0" in ini_a
         assert "NimBLE-Arduino" in ini_a
         assert "SparkFun LSM6DS3 Breakout" in ini_a
         assert "#include <NimBLEDevice.h>" in cpp_a
+        assert "#include <SparkFunLSM6DS3.h>" in cpp_a
+        assert 'NimBLEDevice::init("Baggage Claims Pro Duo Unit")' in cpp_a
         assert "#include <driver/i2s.h>" in cpp_a
         assert "0x6A" in cpp_a
         assert "FSR_HANDLE_PIN" in cpp_a
@@ -277,10 +280,13 @@ def test_delivered_three_bench_units_platformio_zips_and_wiring_sheets() -> None
         ini_b = zf.read("platformio.ini").decode("utf-8")
         cpp_b = zf.read("src/main.cpp").decode("utf-8")
         md_b = zf.read("WIRING_AND_BRINGUP.md").decode("utf-8")
+        assert "https://github.com/maxgerhardt/platform-nordicnrf52.git" in ini_b
+        assert "board = xiaoblesense" in ini_b
         assert "ArduinoBLE" in ini_b
         assert "DFRobot_DF1201S" in ini_b
         assert "SparkFun LSM6DS3 Breakout" in ini_b
         assert "#include <ArduinoBLE.h>" in cpp_b
+        assert 'BLE.setLocalName("Baggage Claims Pro Duo U")' in cpp_b
         assert "#include <DFRobot_DF1201S.h>" in cpp_b
         assert "setManufacturerData" in cpp_b
         assert "0xFF" in cpp_b

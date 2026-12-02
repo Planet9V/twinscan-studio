@@ -618,7 +618,7 @@ def build_xiao_platformio_zip(
         platformio_ini = (
             f"; Eigenia TwinScan Studio — PlatformIO Config for {board_name}\n"
             "[env:seeed_xiao_esp32s3]\n"
-            "platform = espressif32\n"
+            "platform = espressif32@6.9.0\n"
             "board = seeed_xiao_esp32s3\n"
             "framework = arduino\n"
             "monitor_speed = 115200\n"
@@ -631,7 +631,7 @@ def build_xiao_platformio_zip(
         platformio_ini = (
             "; Eigenia TwinScan Studio — PlatformIO Config for ESP32-CAM (OV2640)\n"
             "[env:esp32cam]\n"
-            "platform = espressif32\n"
+            "platform = espressif32@6.9.0\n"
             "board = esp32cam\n"
             "framework = arduino\n"
             "monitor_speed = 115200\n"
@@ -641,8 +641,8 @@ def build_xiao_platformio_zip(
     elif bid == "xiao_nrf52840":
         platformio_ini = (
             f"; Eigenia TwinScan Studio — PlatformIO Config for {board_name}\n"
-            "[env:xiaoble]\n"
-            "platform = nordicnrf52\n"
+            "[env:xiaoblesense]\n"
+            "platform = https://github.com/maxgerhardt/platform-nordicnrf52.git\n"
             "board = xiaoblesense\n"
             "framework = arduino\n"
             "monitor_speed = 115200\n"

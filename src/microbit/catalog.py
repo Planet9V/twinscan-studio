@@ -1531,7 +1531,17 @@ def _generate_xiao_mg24_arduino(
         project_name=project_name,
         device_link_protocol=device_link_protocol,
     )
-    safe_proj = str(project_name or "XIAO Prototype").replace('"', "").replace("\n", " ")
+    safe_proj = (
+        str(project_name or "XIAO Prototype")
+        .replace("\\", "\\\\")
+        .replace('"', "")
+        .replace("\n", " ")
+        .strip()
+        or "XIAO Prototype"
+    )
+    # Strip non-ASCII chars (e.g. em-dash) so BLE advertisement names stay strict ASCII
+    ascii_proj = "".join(ch if 32 <= ord(ch) <= 126 else " " for ch in safe_proj)
+    ascii_proj = " ".join(ascii_proj.split()) or "TwinScan-BLE"
     is_esp32s3 = board_id in {"xiao_esp32s3", "xiao_esp32s3_sense"}
     is_nrf52 = board_id == "xiao_nrf52840"
     rules_list = list(sim_rules or [])
@@ -1565,7 +1575,7 @@ def _generate_xiao_mg24_arduino(
     lines.append("#include <math.h>")
 
     if caps["has_lsm6ds3"]:
-        lines.append("#include <LSM6DS3.h>")
+        lines.append("#include <SparkFunLSM6DS3.h>")
     if caps["has_dfplayer_pro"]:
         lines.append("#include <DFRobot_DF1201S.h>")
     if caps["has_i2s_amp"] and is_esp32s3:
@@ -1863,7 +1873,7 @@ def _generate_xiao_mg24_arduino(
     if caps["ble_role"] == "central" and is_esp32s3:
         lines.extend(
             [
-                f'  NimBLEDevice::init("{safe_proj[:28]}");',
+                f'  NimBLEDevice::init("{ascii_proj[:28].strip()}");',
                 "  NimBLEScan* scanner = NimBLEDevice::getScan();",
                 "  scanner->setAdvertisedDeviceCallbacks(new PeerAdvCallbacks(), true);",
                 "  scanner->setActiveScan(true);",
@@ -1876,7 +1886,7 @@ def _generate_xiao_mg24_arduino(
         lines.extend(
             [
                 "  if (BLE.begin()) {",
-                f'    BLE.setLocalName("{safe_proj[:24]}");',
+                f'    BLE.setLocalName("{ascii_proj[:24].strip()}");',
                 "    updateBleManufacturerAdv(0x0000, 3000);",
                 "  }",
             ]

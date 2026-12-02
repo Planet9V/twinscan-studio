@@ -10,7 +10,13 @@ import uuid
 from typing import Any, Dict, List, Optional
 
 from src.microbit.cad_kernel import default_cad_document, sanitize_cad_document
-from src.microbit.catalog import BOARD_PROFILES, STARTER_TEMPLATES, generate_prototype_code, validate_project_wiring
+from src.microbit.catalog import (
+    BOARD_PROFILES,
+    STARTER_TEMPLATES,
+    attach_custom_components_repository,
+    generate_prototype_code,
+    validate_project_wiring,
+)
 from src.microbit.enclosure_cad import (
     compute_layout_envelope,
     default_attachment_position_mm,
@@ -92,8 +98,17 @@ class MicrobitProjectStore:
         self._projects: Dict[str, Dict[str, Any]] = {}
 
     def attach_repository(self, repo: Any) -> int:
-        """Attach settings repository and hydrate persisted micro:bit projects."""
+        """Attach settings repository and hydrate persisted micro:bit projects and custom components.
+
+        Args:
+            repo: Persistence repository implementing ``get_settings_raw()`` (or
+                ``get_raw_settings()``) and ``upsert_settings()``.
+
+        Returns:
+            Number of persisted micro:bit projects hydrated from ``repo``.
+        """
         self._repo = repo
+        attach_custom_components_repository(repo)
         if repo is None:
             return 0
         getter = getattr(repo, "get_settings_raw", None) or getattr(repo, "get_raw_settings", None)

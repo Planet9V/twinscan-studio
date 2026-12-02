@@ -298,8 +298,10 @@ def create_app(
     app.state.ai_vision_engine = ai_vision_engine
     overwatch_manager.attach_repository(runtime.repo)
     app.state.overwatch_manager = overwatch_manager
+    from src.microbit.catalog import attach_custom_components_repository
     from src.vision.remote_camera_puller import RemoteOverwatchPullerManager
 
+    attach_custom_components_repository(runtime.repo)
     remote_overwatch_puller = RemoteOverwatchPullerManager()
     remote_overwatch_puller.attach_repository(runtime.repo)
     app.state.remote_overwatch_puller = remote_overwatch_puller

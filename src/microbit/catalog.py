@@ -12,6 +12,7 @@ import json
 import os
 import re
 import sys
+import threading
 import uuid
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Sequence
@@ -1749,6 +1750,9 @@ for _acc in MICROBIT_ACCESSORIES:
 # ---------------------------------------------------------------------------
 
 CUSTOM_COMPONENTS_PATH = Path(os.environ.get("CUSTOM_COMPONENTS_PATH", "data/custom_components.json"))
+MICROBIT_CUSTOM_COMPONENTS_SETTING_KEY = "microbit_custom_components_json"
+_CUSTOM_COMPONENTS_LOCK = threading.Lock()
+_CUSTOM_COMPONENTS_REPO: Any = None
 
 
 def _build_custom_spec(payload: Dict[str, Any]) -> Dict[str, Any]:
@@ -1768,7 +1772,7 @@ def _build_custom_spec(payload: Dict[str, Any]) -> Dict[str, Any]:
     else:
         w, l, h = 30.0, 22.0, 10.0
 
-    voltage_v = round(max(1.8, min(24.0, float(payload.get("voltage_v", 3.3)))), 1)
+    voltage_v = round(max(1.8, min(24.0, float(payload.get("voltage_v", payload.get("voltage_min_v", 3.3))))), 1)
     current_ma = round(max(0.0, min(5000.0, float(payload.get("current_ma", 25.0)))), 1)
     unit_cost_usd = round(max(0.0, min(2000.0, float(payload.get("unit_cost_usd", 4.5)))), 2)
     protocol = str(payload.get("protocol") or "Digital GPIO").strip()[:32]
@@ -1854,6 +1858,8 @@ def _build_custom_spec(payload: Dict[str, Any]) -> Dict[str, Any]:
     battery_mah = payload.get("battery_mah")
 
     desc = str(payload.get("summary") or f"Custom {protocol} {category} ({w}×{l}×{h} mm, {voltage_v}V, {int(current_ma)}mA)").strip()[:160]
+    raw_svg_icon = str(payload.get("svg_icon_kind") or "").strip()
+    svg_icon_kind = raw_svg_icon or (shape_hint if shape_hint != "pcb" else "generic")
     spec: Dict[str, Any] = {
         "id": part_id,
         "name": raw_name,
@@ -1897,7 +1903,7 @@ def _build_custom_spec(payload: Dict[str, Any]) -> Dict[str, Any]:
             [round(w * 0.4, 1), round(l * 0.4, 1), 2.5],
         ],
         "cutout_profile": {"face": "top", "w_mm": round(w * 0.8, 1), "h_mm": round(l * 0.8, 1)},
-        "svg_icon_kind": shape_hint if shape_hint != "pcb" else "generic",
+        "svg_icon_kind": svg_icon_kind,
         "shape_hint": shape_hint,
         "enclosure_hints": enclosure_hints,
     }
@@ -1910,17 +1916,109 @@ def _build_custom_spec(payload: Dict[str, Any]) -> Dict[str, Any]:
             spec["battery_mah"] = int(float(battery_mah))
         except (TypeError, ValueError):
             pass
+    _populate_board_pin_maps(spec)
     return spec
 
 
 def _save_custom_components_file() -> None:
     """Persist all custom user components to ``CUSTOM_COMPONENTS_PATH``."""
-    custom_items = [a for a in MICROBIT_ACCESSORIES if a.get("custom")]
+    with _CUSTOM_COMPONENTS_LOCK:
+        custom_items = [dict(a) for a in MICROBIT_ACCESSORIES if a.get("custom")]
     try:
         CUSTOM_COMPONENTS_PATH.parent.mkdir(parents=True, exist_ok=True)
         CUSTOM_COMPONENTS_PATH.write_text(json.dumps(custom_items, indent=2), encoding="utf-8")
     except Exception as exc:
         sys.stderr.write(f"[catalog] Failed to save custom components: {exc}\n")
+
+
+def _persist_custom_components_to_repo() -> bool:
+    """Persist all custom user components to the attached settings repository."""
+    with _CUSTOM_COMPONENTS_LOCK:
+        repo = _CUSTOM_COMPONENTS_REPO
+        custom_items = [dict(a) for a in MICROBIT_ACCESSORIES if a.get("custom")]
+    if repo is None or not hasattr(repo, "upsert_settings"):
+        return False
+    try:
+        payload = json.dumps(custom_items)
+        repo.upsert_settings(
+            {MICROBIT_CUSTOM_COMPONENTS_SETTING_KEY: payload},
+            source_ip="microbit_catalog",
+        )
+        return True
+    except Exception as exc:
+        sys.stderr.write(f"[catalog] Failed to persist custom components to repository: {exc}\n")
+        return False
+
+
+def attach_custom_components_repository(repo: Any) -> int:
+    """Attach a settings repository and hydrate persisted custom hardware components.
+
+    Reads ``MICROBIT_CUSTOM_COMPONENTS_SETTING_KEY`` from ``repo.get_settings_raw()``
+    (or ``get_raw_settings()``), parses the JSON list of custom component specs, and
+    registers any missing custom components into ``MICROBIT_ACCESSORIES`` and
+    ``ACCESSORY_BY_ID``. If the repository does not have any custom components stored
+    yet but local disk already loaded some, persists them into ``repo`` so nothing is
+    lost across redeploys.
+
+    Args:
+        repo: Settings repository implementing ``get_settings_raw()`` (or
+            ``get_raw_settings()``) and ``upsert_settings()``.
+
+    Returns:
+        Number of custom components hydrated from ``repo`` (or seeded from local
+        memory into ``repo`` when ``repo`` had none stored yet).
+    """
+    global _CUSTOM_COMPONENTS_REPO
+    with _CUSTOM_COMPONENTS_LOCK:
+        _CUSTOM_COMPONENTS_REPO = repo
+    if repo is None:
+        return 0
+
+    getter = getattr(repo, "get_settings_raw", None) or getattr(repo, "get_raw_settings", None)
+    if getter is None:
+        return 0
+
+    try:
+        raw = getter() or {}
+    except Exception as exc:
+        sys.stderr.write(f"[catalog] Failed to load custom components from repository: {exc}\n")
+        return 0
+
+    blob = str(raw.get(MICROBIT_CUSTOM_COMPONENTS_SETTING_KEY) or "").strip()
+    parsed: List[Any] = []
+    if blob:
+        try:
+            decoded = json.loads(blob)
+            if isinstance(decoded, list):
+                parsed = decoded
+        except Exception as exc:
+            sys.stderr.write(f"[catalog] Failed to parse persisted custom components JSON: {exc}\n")
+            return 0
+
+    if parsed:
+        hydrated = 0
+        with _CUSTOM_COMPONENTS_LOCK:
+            for item in parsed:
+                if not isinstance(item, dict) or not item.get("id"):
+                    continue
+                spec = _build_custom_spec(item)
+                spec["custom"] = True
+                if not spec.get("svg_icon_kind"):
+                    spec["svg_icon_kind"] = "generic"
+                _populate_board_pin_maps(spec)
+                part_id = spec["id"]
+                if part_id not in ACCESSORY_BY_ID:
+                    MICROBIT_ACCESSORIES.append(spec)
+                    ACCESSORY_BY_ID[part_id] = spec
+                hydrated += 1
+        return hydrated
+
+    with _CUSTOM_COMPONENTS_LOCK:
+        local_custom = [a for a in MICROBIT_ACCESSORIES if a.get("custom")]
+    if local_custom:
+        _persist_custom_components_to_repo()
+        return len(local_custom)
+    return 0
 
 
 def load_custom_components() -> List[Dict[str, Any]]:
@@ -1931,13 +2029,14 @@ def load_custom_components() -> List[Dict[str, Any]]:
         raw = json.loads(CUSTOM_COMPONENTS_PATH.read_text(encoding="utf-8"))
         loaded: List[Dict[str, Any]] = []
         if isinstance(raw, list):
-            for item in raw:
-                if isinstance(item, dict) and item.get("id"):
-                    spec = _build_custom_spec(item)
-                    if spec["id"] not in ACCESSORY_BY_ID:
-                        MICROBIT_ACCESSORIES.append(spec)
-                    ACCESSORY_BY_ID[spec["id"]] = spec
-                    loaded.append(spec)
+            with _CUSTOM_COMPONENTS_LOCK:
+                for item in raw:
+                    if isinstance(item, dict) and item.get("id"):
+                        spec = _build_custom_spec(item)
+                        if spec["id"] not in ACCESSORY_BY_ID:
+                            MICROBIT_ACCESSORIES.append(spec)
+                        ACCESSORY_BY_ID[spec["id"]] = spec
+                        loaded.append(spec)
         return loaded
     except Exception as exc:
         sys.stderr.write(f"[catalog] Failed to load custom components: {exc}\n")
@@ -1945,28 +2044,47 @@ def load_custom_components() -> List[Dict[str, Any]]:
 
 
 def add_custom_component(payload: Dict[str, Any]) -> Dict[str, Any]:
-    """Create, register, and persist a custom hardware component."""
+    """Create, register, and persist a custom hardware component.
+
+    Args:
+        payload: Custom hardware component fields.
+
+    Returns:
+        Normalized custom component specification registered in memory and persisted
+        to the attached repository (when available) as well as the local JSON file.
+    """
     spec = _build_custom_spec(payload)
-    # Replace existing with same id or append
-    for i, existing in enumerate(MICROBIT_ACCESSORIES):
-        if existing["id"] == spec["id"]:
-            MICROBIT_ACCESSORIES[i] = spec
-            break
-    else:
-        MICROBIT_ACCESSORIES.append(spec)
-    ACCESSORY_BY_ID[spec["id"]] = spec
+    with _CUSTOM_COMPONENTS_LOCK:
+        # Replace existing with same id or append
+        for i, existing in enumerate(MICROBIT_ACCESSORIES):
+            if existing["id"] == spec["id"]:
+                MICROBIT_ACCESSORIES[i] = spec
+                break
+        else:
+            MICROBIT_ACCESSORIES.append(spec)
+        ACCESSORY_BY_ID[spec["id"]] = spec
     _save_custom_components_file()
+    _persist_custom_components_to_repo()
     return spec
 
 
 def delete_custom_component(part_id: str) -> bool:
-    """Delete a custom user component by ID (built-in catalog parts cannot be deleted)."""
-    spec = ACCESSORY_BY_ID.get(part_id)
-    if not spec or not spec.get("custom"):
-        return False
-    MICROBIT_ACCESSORIES[:] = [a for a in MICROBIT_ACCESSORIES if a["id"] != part_id]
-    ACCESSORY_BY_ID.pop(part_id, None)
+    """Delete a custom user component by ID (built-in catalog parts cannot be deleted).
+
+    Args:
+        part_id: Catalog ID of the custom component to delete.
+
+    Returns:
+        ``True`` if the custom component existed and was removed, else ``False``.
+    """
+    with _CUSTOM_COMPONENTS_LOCK:
+        spec = ACCESSORY_BY_ID.get(part_id)
+        if not spec or not spec.get("custom"):
+            return False
+        MICROBIT_ACCESSORIES[:] = [a for a in MICROBIT_ACCESSORIES if a["id"] != part_id]
+        ACCESSORY_BY_ID.pop(part_id, None)
     _save_custom_components_file()
+    _persist_custom_components_to_repo()
     return True
 
 

@@ -246,3 +246,117 @@ def test_shipwright_envelope_bom_cost_rollup_no_double_counting() -> None:
     assert bare_unit["unit_cost_rollup"]["prototype_bom_usd"] == pytest.approx(13.00, abs=0.01)
     assert bare_unit["unit_cost_rollup"]["filament_cost_usd"] == pytest.approx(0.55, abs=0.01)
     assert bare_unit["unit_cost_rollup"]["total_prototype_unit_usd"] == pytest.approx(13.55, abs=0.01)
+
+
+def test_custom_components_persist_in_repository_across_redeploy(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Any,
+) -> None:
+    """Custom bc_* components persist in app_settings and survive ephemeral disk + memory wipes."""
+    import asyncio
+    import json
+
+    import src.microbit.catalog as catalog_mod
+    from src.microbit.catalog import (
+        ACCESSORY_BY_ID,
+        MICROBIT_ACCESSORIES,
+        MICROBIT_CUSTOM_COMPONENTS_SETTING_KEY,
+        add_custom_component,
+        attach_custom_components_repository,
+        delete_custom_component,
+    )
+
+    # Isolate ephemeral JSON file to tmp_path so tests never rely on workspace disk state
+    ephemeral_file = tmp_path / "custom_components.json"
+    monkeypatch.setattr(catalog_mod, "CUSTOM_COMPONENTS_PATH", ephemeral_file)
+
+    # Snapshot any pre-existing custom components and repo to restore cleanly after test
+    prev_repo = catalog_mod._CUSTOM_COMPONENTS_REPO
+    prev_custom_specs = [dict(a) for a in MICROBIT_ACCESSORIES if a.get("custom")]
+
+    def _wipe_custom_memory() -> None:
+        custom_ids = [a["id"] for a in MICROBIT_ACCESSORIES if a.get("custom")]
+        MICROBIT_ACCESSORIES[:] = [a for a in MICROBIT_ACCESSORIES if not a.get("custom")]
+        for cid in custom_ids:
+            ACCESSORY_BY_ID.pop(cid, None)
+
+    try:
+        _wipe_custom_memory()
+        repo = InMemoryTwinRepository()
+        store = MicrobitProjectStore()
+        store.attach_repository(repo)
+
+        bp = asyncio.run(parse_design_document(BAGGAGE_PRO_DUO_SPEC, filename="baggage_claims_pro_duo.md"))
+        built = assemble_design_blueprint(store, bp, build_enclosures=True, generate_firmware=True)
+        proj_a = built["created_projects"][0]
+
+        bc_ids_before = sorted(cid for cid in ACCESSORY_BY_ID if cid.startswith("bc_"))
+        assert len(bc_ids_before) >= 8
+        cost_by_id_before = {cid: ACCESSORY_BY_ID[cid]["unit_cost_usd"] for cid in bc_ids_before}
+
+        # Verify persisted into repository app_settings
+        raw_settings = repo.get_settings_raw()
+        assert MICROBIT_CUSTOM_COMPONENTS_SETTING_KEY in raw_settings
+        persisted_list = json.loads(raw_settings[MICROBIT_CUSTOM_COMPONENTS_SETTING_KEY])
+        assert isinstance(persisted_list, list)
+        persisted_ids = {item["id"] for item in persisted_list}
+        assert set(bc_ids_before).issubset(persisted_ids)
+
+        env_before = build_hardware_envelope_v2(store, proj_a["id"], include_siblings=True)
+        total_before = env_before["economics"]["total_prototype_cost_usd"]
+        assert total_before > 50.0
+
+        # Simulate ephemeral Railway container redeploy: wipe container disk + in-memory custom catalog
+        if ephemeral_file.exists():
+            ephemeral_file.unlink()
+        _wipe_custom_memory()
+        assert not any(cid.startswith("bc_") for cid in ACCESSORY_BY_ID)
+        env_wiped = build_hardware_envelope_v2(store, proj_a["id"], include_siblings=True)
+        assert env_wiped["economics"]["total_prototype_cost_usd"] < 30.0
+
+        # Restore from repository (PostgreSQL app_settings equivalent)
+        restored_count = attach_custom_components_repository(repo)
+        assert restored_count == len(persisted_list)
+
+        for cid in bc_ids_before:
+            assert cid in ACCESSORY_BY_ID
+            restored_spec = ACCESSORY_BY_ID[cid]
+            assert restored_spec["custom"] is True
+            assert restored_spec.get("svg_icon_kind")
+            assert restored_spec.get("default_pins_by_board")
+            assert restored_spec["unit_cost_usd"] == pytest.approx(cost_by_id_before[cid], abs=1e-6)
+
+        # Fresh store hydrated from the same repository reproduces full > $50 BOM cost
+        restarted_store = MicrobitProjectStore()
+        restarted_store.attach_repository(repo)
+        env_after = build_hardware_envelope_v2(restarted_store, proj_a["id"], include_siblings=True)
+        assert env_after["economics"]["total_prototype_cost_usd"] > 50.0
+        assert env_after["economics"]["total_prototype_cost_usd"] == pytest.approx(total_before, abs=0.01)
+
+        # Verify delete_custom_component also updates persisted repository state
+        temp_part = add_custom_component({"id": "custom_ephemeral_probe", "name": "Temp Probe", "unit_cost_usd": 3.25})
+        assert temp_part["id"] == "custom_ephemeral_probe"
+        assert any(
+            item["id"] == "custom_ephemeral_probe"
+            for item in json.loads(repo.get_settings_raw()[MICROBIT_CUSTOM_COMPONENTS_SETTING_KEY])
+        )
+        assert delete_custom_component("custom_ephemeral_probe") is True
+        assert all(
+            item["id"] != "custom_ephemeral_probe"
+            for item in json.loads(repo.get_settings_raw()[MICROBIT_CUSTOM_COMPONENTS_SETTING_KEY])
+        )
+
+        # Verify empty repository gets seeded from already-loaded local custom components
+        empty_repo = InMemoryTwinRepository()
+        seeded_count = attach_custom_components_repository(empty_repo)
+        assert seeded_count >= len(bc_ids_before)
+        seeded_list = json.loads(empty_repo.get_settings_raw()[MICROBIT_CUSTOM_COMPONENTS_SETTING_KEY])
+        assert set(bc_ids_before).issubset({item["id"] for item in seeded_list})
+    finally:
+        attach_custom_components_repository(None)
+        _wipe_custom_memory()
+        for spec in prev_custom_specs:
+            if spec["id"] not in ACCESSORY_BY_ID:
+                MICROBIT_ACCESSORIES.append(spec)
+                ACCESSORY_BY_ID[spec["id"]] = spec
+        catalog_mod._CUSTOM_COMPONENTS_REPO = prev_repo

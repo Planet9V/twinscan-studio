@@ -18,8 +18,66 @@ import type {
   StoredFileRecord,
 } from "./types";
 
-export const API_URL = process.env.NEXT_PUBLIC_API_URL || "http://localhost:8000";
-export const WS_URL = process.env.NEXT_PUBLIC_WS_URL || "ws://localhost:8000";
+export const DEFAULT_API_URL = "http://localhost:8000";
+export const DEFAULT_WS_URL = "ws://localhost:8000";
+
+export interface BrowserLocationLike {
+  protocol: string;
+  host: string;
+}
+
+/**
+ * Resolves the HTTP API base URL from an optional environment value.
+ *
+ * - `undefined` defaults to `"http://localhost:8000"` for local Docker/dev.
+ * - `"same-origin"` or `""` resolves to `""` so requests use relative `/api/...` paths.
+ * - Any explicit URL has trailing slashes stripped.
+ */
+export function resolveApiBaseUrl(raw?: string): string {
+  if (raw === undefined) {
+    return DEFAULT_API_URL;
+  }
+  const trimmed = raw.trim();
+  if (trimmed === "" || trimmed.toLowerCase() === "same-origin") {
+    return "";
+  }
+  return trimmed.replace(/\/+$/, "");
+}
+
+/**
+ * Resolves the WebSocket base URL from an optional environment value.
+ *
+ * - `undefined` defaults to `"ws://localhost:8000"` for local Docker/dev.
+ * - `"same-origin"` or `""` derives `wss://` or `ws://` from `window.location` in the
+ *   browser, and returns `""` safely during SSR when `window` is unavailable.
+ * - Any explicit URL has trailing slashes stripped.
+ */
+export function resolveWsBaseUrl(
+  raw?: string,
+  locationLike?: BrowserLocationLike | null
+): string {
+  if (raw === undefined) {
+    return DEFAULT_WS_URL;
+  }
+  const trimmed = raw.trim();
+  if (trimmed === "" || trimmed.toLowerCase() === "same-origin") {
+    const loc =
+      locationLike !== undefined
+        ? locationLike
+        : typeof window !== "undefined" && window.location
+          ? window.location
+          : null;
+    if (!loc || !loc.host) {
+      return "";
+    }
+    const wsProtocol = loc.protocol === "https:" ? "wss:" : "ws:";
+    return `${wsProtocol}//${loc.host}`;
+  }
+  return trimmed.replace(/\/+$/, "");
+}
+
+export const API_URL = resolveApiBaseUrl(process.env.NEXT_PUBLIC_API_URL);
+export const WS_URL = resolveWsBaseUrl(process.env.NEXT_PUBLIC_WS_URL);
 
 async function requestJson<T>(path: string, init?: RequestInit): Promise<T> {
   const res = await fetch(`${API_URL}${path}`, init);

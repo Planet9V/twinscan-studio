@@ -7,17 +7,19 @@ import base64
 import hashlib
 import os
 import sys
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Optional, Tuple
 
 from fastapi import APIRouter, Header, HTTPException, Request
 from pydantic import BaseModel, Field
 
 from src.api.routes_microbit import _get_store
 from src.app.config import get_settings
+from src.db.shipwright_credentials import get_shipwright_credential
 from src.integrations.shipwright_auth import (
     deliver_shipwright_webhook,
+    extract_verified_workspace_id,
     get_shipwright_shared_secret,
-    verify_shipwright_jwt,
+    project_belongs_to_workspace,
 )
 from src.integrations.shipwright_envelope import (
     SCHEMA_VERSION,
@@ -35,9 +37,18 @@ router = APIRouter(prefix="/api/integrations/shipwright", tags=["shipwright"])
 _SUPPORTED_JOBS = {"erc", "cad", "snapmaker_3mf", "pcb", "firmware"}
 
 
-def _authorize(authorization: Optional[str]) -> Dict[str, Any]:
+def _get_repo(request: Request) -> Any:
+    runtime = getattr(request.app.state, "runtime", None)
+    return getattr(request.app.state, "twin_repo", None) or getattr(runtime, "repo", None)
+
+
+def _authorize(
+    request: Request,
+    authorization: Optional[str],
+) -> Tuple[Optional[str], Dict[str, Any]]:
+    repo = _get_repo(request)
     try:
-        return verify_shipwright_jwt(authorization)
+        return extract_verified_workspace_id(authorization, repo=repo, required=True)
     except ValueError as exc:
         raise HTTPException(status_code=401, detail=str(exc)) from exc
 
@@ -77,13 +88,14 @@ class ShipwrightJobRequest(BaseModel):
 
 
 @router.get("/health")
-async def shipwright_bridge_health() -> Dict[str, Any]:
+async def shipwright_bridge_health(request: Request) -> Dict[str, Any]:
     """Report Shipwright integration bridge capabilities and Railway IPv6 readiness."""
+    repo = _get_repo(request)
     return {
         "ok": True,
         "service": "twinscan-shipwright-bridge",
         "schema_version": SCHEMA_VERSION,
-        "auth_required": bool(get_shipwright_shared_secret()),
+        "auth_required": bool(get_shipwright_shared_secret(repo=repo)),
         "supported_jobs": sorted(_SUPPORTED_JOBS),
         "railway_host_env": os.environ.get("HOST", "0.0.0.0"),
         "railway_port_env": os.environ.get("PORT", "8000"),
@@ -98,10 +110,17 @@ async def get_project_envelope_v2(
     authorization: Optional[str] = Header(default=None),
 ) -> Dict[str, Any]:
     """Export a project and its linked Pro Duo siblings as ``hardware.envelope/v2``."""
-    _authorize(authorization)
+    workspace_id, _claims = _authorize(request, authorization)
     store = _get_store(request)
     try:
-        envelope = build_hardware_envelope_v2(store, project_id, include_siblings=include_siblings)
+        envelope = build_hardware_envelope_v2(
+            store,
+            project_id,
+            include_siblings=include_siblings,
+            workspace_id=workspace_id,
+        )
+    except PermissionError as exc:
+        raise HTTPException(status_code=403, detail=str(exc)) from exc
     except KeyError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
     return {"ok": True, "envelope": envelope}
@@ -114,10 +133,17 @@ async def sync_shipwright_envelope(
     authorization: Optional[str] = Header(default=None),
 ) -> Dict[str, Any]:
     """Synchronize an incoming ``hardware.envelope/v2`` state payload into TwinScan Studio."""
-    _authorize(authorization)
+    workspace_id, _claims = _authorize(request, authorization)
     store = _get_store(request)
     try:
-        res = sync_hardware_envelope_v2(store, payload.envelope, force=payload.force)
+        res = sync_hardware_envelope_v2(
+            store,
+            payload.envelope,
+            force=payload.force,
+            workspace_id=workspace_id,
+        )
+    except PermissionError as exc:
+        raise HTTPException(status_code=403, detail=str(exc)) from exc
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     if res.get("conflict"):
@@ -132,16 +158,23 @@ async def verify_shipwright_claims(
     authorization: Optional[str] = Header(default=None),
 ) -> Dict[str, Any]:
     """Verify Shipwright design claims using Perplexity/OpenRouter Sonar or public web search."""
-    _authorize(authorization)
-    runtime = getattr(request.app.state, "runtime", None)
-    repo = getattr(request.app.state, "twin_repo", None) or getattr(runtime, "repo", None)
+    _authorize(request, authorization)
+    repo = _get_repo(request)
     raw_settings = (repo.get_settings_raw() if (repo is not None and hasattr(repo, "get_settings_raw")) else {}) or {}
     cfg = get_settings()
-    or_key = str(raw_settings.get("openrouter_api_key") or getattr(cfg, "openrouter_api_key", "") or "").strip() or None
+    or_key = (
+        get_shipwright_credential("openrouter", "apiKey", repo=repo)
+        or str(getattr(cfg, "openrouter_api_key", "") or "").strip()
+        or None
+    )
     or_res_model = str(
         raw_settings.get("openrouter_research_model") or getattr(cfg, "openrouter_research_model", "perplexity/sonar-pro")
     ).strip()
-    pplx_key = str(raw_settings.get("perplexity_api_key") or getattr(cfg, "perplexity_api_key", "") or "").strip() or None
+    pplx_key = (
+        get_shipwright_credential("perplexity", "apiKey", repo=repo)
+        or str(getattr(cfg, "perplexity_api_key", "") or "").strip()
+        or None
+    )
     pplx_base = str(raw_settings.get("perplexity_base_url") or getattr(cfg, "perplexity_base_url", "https://api.perplexity.ai")).strip()
 
     results: List[Dict[str, Any]] = []
@@ -197,7 +230,8 @@ async def run_shipwright_engineering_job(
     authorization: Optional[str] = Header(default=None),
 ) -> Dict[str, Any]:
     """Run an ERC, CAD STL, Snapmaker U1 3MF, PCB Gerber, or firmware ZIP job for Shipwright."""
-    claims = _authorize(authorization)
+    workspace_id, claims = _authorize(request, authorization)
+    repo = _get_repo(request)
     kind = job_type.strip().lower()
     if kind not in _SUPPORTED_JOBS:
         raise HTTPException(
@@ -209,6 +243,8 @@ async def run_shipwright_engineering_job(
     proj = store.get_project(payload.project_id)
     if proj is None:
         raise HTTPException(status_code=404, detail=f"Project not found: {payload.project_id}")
+    if workspace_id is not None and not project_belongs_to_workspace(proj, workspace_id):
+        raise HTTPException(status_code=403, detail=f"Cross-tenant access denied for project: {payload.project_id}")
 
     gate = getattr(request.app.state, "policy_gate", None)
     runtime = getattr(request.app.state, "runtime", None)
@@ -278,7 +314,7 @@ async def run_shipwright_engineering_job(
                 payload.callback_url,
                 f"shipwright.job.{kind}.completed",
                 webhook_payload,
-                secret=get_shipwright_shared_secret(),
+                secret=get_shipwright_shared_secret(repo=repo),
             )
         except Exception as exc:
             sys.stderr.write(f"[shipwright.jobs] Webhook delivery error: {exc}\n")

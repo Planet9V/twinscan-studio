@@ -9,10 +9,15 @@ import json
 import os
 import sys
 import time
-from typing import Any, Dict, Optional
+from typing import Any, Dict, Optional, Tuple
 from urllib.parse import urlparse
 
 import httpx
+
+from src.db.shipwright_credentials import (
+    get_shipwright_credential,
+    invalidate_shipwright_credentials_cache,
+)
 
 _DEFAULT_DEV_SECRET = "twinscan_shipwright_local_dev_secret"
 
@@ -26,11 +31,24 @@ def _b64url_decode(segment: str) -> bytes:
     return base64.urlsafe_b64decode(segment + pad)
 
 
-def get_shipwright_shared_secret(explicit_secret: Optional[str] = None) -> str:
-    """Resolve the configured Shipwright HMAC shared secret from explicit arg or env."""
+def get_shipwright_shared_secret(
+    explicit_secret: Optional[str] = None,
+    repo: Any = None,
+) -> str:
+    """Resolve the Shipwright HMAC shared secret (explicit -> Postgres -> app_settings -> env).
+
+    Args:
+        explicit_secret: Optional explicit secret override (bypassing Postgres/env lookup).
+        repo: Optional TwinScan repository for pooled Postgres ``credentials`` and
+            ``app_settings`` lookup.
+
+    Returns:
+        Configured shared secret string, or ``""`` when unconfigured (local dev mode).
+    """
     if explicit_secret is not None:
         return str(explicit_secret).strip()
-    return str(os.environ.get("SHIPWRIGHT_SHARED_SECRET", "") or "").strip()
+    resolved = get_shipwright_credential("twinscan", "sharedSecret", repo=repo)
+    return str(resolved or "").strip()
 
 
 def mint_shipwright_jwt(
@@ -78,13 +96,19 @@ def verify_shipwright_jwt(
     secret: Optional[str] = None,
     *,
     now_ts: Optional[int] = None,
+    repo: Any = None,
 ) -> Dict[str, Any]:
     """Verify a Bearer HS256 JWT from Shipwright, or allow local dev mode when unconfigured.
 
+    When verification fails against a cached secret (e.g. after secret rotation in
+    Shipwright's PostgreSQL ``credentials`` table), invalidates the credential cache once
+    and retries before rejecting.
+
     Args:
         auth_header: Raw ``Authorization`` header value (``Bearer <token>``) or token string.
-        secret: Optional explicit secret overriding ``SHIPWRIGHT_SHARED_SECRET``.
+        secret: Optional explicit secret overriding Postgres/env lookup.
         now_ts: Optional UNIX timestamp override for expiry evaluation.
+        repo: Optional TwinScan repository for pooled Postgres credential lookup.
 
     Returns:
         Decoded claims dictionary containing ``workspace_id``, ``project_id``, and ``actor``.
@@ -93,7 +117,7 @@ def verify_shipwright_jwt(
         ValueError: If a shared secret is active and the token is missing, malformed,
             has an invalid signature, or is expired.
     """
-    configured_secret = get_shipwright_shared_secret(secret)
+    configured_secret = get_shipwright_shared_secret(secret, repo=repo)
     raw = str(auth_header or "").strip()
     if raw.lower().startswith("bearer "):
         token = raw[7:].strip()
@@ -124,7 +148,16 @@ def verify_shipwright_jwt(
     signing_input = f"{header_b64}.{payload_b64}".encode("ascii")
     expected_sig = hmac.new(signing_key.encode("utf-8"), signing_input, hashlib.sha256).digest()
     if not hmac.compare_digest(provided_sig, expected_sig):
-        raise ValueError("Invalid Shipwright JWT signature.")
+        retried_ok = False
+        if secret is None:
+            invalidate_shipwright_credentials_cache()
+            refreshed_secret = get_shipwright_shared_secret(None, repo=repo)
+            refreshed_key = refreshed_secret or _DEFAULT_DEV_SECRET
+            if refreshed_key != signing_key:
+                refreshed_sig = hmac.new(refreshed_key.encode("utf-8"), signing_input, hashlib.sha256).digest()
+                retried_ok = hmac.compare_digest(provided_sig, refreshed_sig)
+        if not retried_ok:
+            raise ValueError("Invalid Shipwright JWT signature.")
 
     current_ts = int(time.time()) if now_ts is None else int(now_ts)
     exp = int(payload.get("exp") or 0)
@@ -132,6 +165,63 @@ def verify_shipwright_jwt(
         raise ValueError("Shipwright JWT has expired.")
 
     return {**payload, "verified": True}
+
+
+def extract_verified_workspace_id(
+    auth_header: Optional[str],
+    *,
+    repo: Any = None,
+    required: bool = False,
+) -> Tuple[Optional[str], Dict[str, Any]]:
+    """Verify an optional or required Shipwright Bearer JWT and extract ``workspace_id``.
+
+    Args:
+        auth_header: Raw ``Authorization`` header value.
+        repo: Optional TwinScan repository for pooled Postgres credential lookup.
+        required: When ``True``, always enforces ``verify_shipwright_jwt`` (for
+            ``/api/integrations/shipwright/*``). When ``False``, only verifies when
+            an ``Authorization`` header is supplied (for ``/api/microbit/projects*``).
+
+    Returns:
+        Tuple of ``(workspace_id, claims)`` where ``workspace_id`` is ``None`` for
+        unauthenticated local studio calls and a non-empty tenant ID when a verified
+        JWT is present.
+
+    Raises:
+        ValueError: When a required or supplied JWT is missing, invalid, or expired.
+    """
+    raw = str(auth_header or "").strip()
+    if not required and not raw:
+        return None, {"iss": "local_dev", "workspace_id": "local", "actor": "local_studio", "verified": False}
+    claims = verify_shipwright_jwt(raw, repo=repo)
+    if claims.get("verified"):
+        ws = str(claims.get("workspace_id") or "").strip()
+        return (ws or None), claims
+    return None, claims
+
+
+def project_belongs_to_workspace(
+    project: Dict[str, Any],
+    workspace_id: Optional[str],
+) -> bool:
+    """Return whether ``project`` is accessible to the verified ``workspace_id``.
+
+    Args:
+        project: Persisted hardware project dictionary.
+        workspace_id: Verified tenant workspace ID, or ``None`` for local dev mode.
+
+    Returns:
+        ``True`` when local mode is active or the project belongs to ``workspace_id``.
+    """
+    if workspace_id is None:
+        return True
+    clean_ws = str(workspace_id).strip()
+    if not clean_ws:
+        return True
+    proj_ws = str(project.get("workspace_id") or "").strip()
+    if clean_ws in {"default", "local"}:
+        return proj_ws in {"", "default", "local"}
+    return proj_ws == clean_ws
 
 
 def sign_shipwright_webhook(body_bytes: bytes, secret: str) -> str:

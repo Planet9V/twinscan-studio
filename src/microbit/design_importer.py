@@ -38,6 +38,10 @@ from src.microbit.catalog import (
     generate_prototype_code,
 )
 from src.microbit.enclosure_cad import auto_fit_enclosure_config
+from src.microbit.field_test import (
+    build_default_device_link_protocol,
+    sanitize_device_link_protocol,
+)
 
 MAX_DESIGN_BYTES = 512 * 1024
 
@@ -727,12 +731,20 @@ async def parse_design_document(
         try:
             parsed = json.loads(text)
             if isinstance(parsed, dict) and isinstance(parsed.get("units"), list):
+                fam_name = str(parsed.get("family_name") or Path(filename).stem or "Custom Product")
+                inter_str = str(parsed.get("inter_device_link") or "BLE 5.0 Multi-Unit Link")
+                dlp = (
+                    sanitize_device_link_protocol(parsed["device_link_protocol"])
+                    if isinstance(parsed.get("device_link_protocol"), dict)
+                    else build_default_device_link_protocol(fam_name, parsed["units"], inter_device_link=inter_str)
+                )
                 return {
-                    "family_name": str(parsed.get("family_name") or Path(filename).stem or "Custom Product"),
+                    "family_name": fam_name,
                     "source_filename": filename,
                     "units": parsed["units"],
                     "economics": list(parsed.get("economics") or []),
-                    "inter_device_link": str(parsed.get("inter_device_link") or "BLE 5.0 Two-Way Proximity Banter"),
+                    "inter_device_link": inter_str,
+                    "device_link_protocol": dlp,
                     "warnings": [],
                 }
         except json.JSONDecodeError:
@@ -763,12 +775,17 @@ async def parse_design_document(
             for k, v in grouped.items()
         ]
         if units_csv:
+            csv_fam = Path(filename).stem.replace("_", " ").title()
+            csv_inter = "BLE 5.0 Multi-Unit Link" if len(units_csv) > 1 else "Standalone Device"
             return {
-                "family_name": Path(filename).stem.replace("_", " ").title(),
+                "family_name": csv_fam,
                 "source_filename": filename,
                 "units": units_csv,
                 "economics": [],
-                "inter_device_link": "BLE 5.0 Multi-Unit Link" if len(units_csv) > 1 else "Standalone Device",
+                "inter_device_link": csv_inter,
+                "device_link_protocol": build_default_device_link_protocol(
+                    csv_fam, units_csv, inter_device_link=csv_inter
+                ),
                 "warnings": [],
             }
 
@@ -850,8 +867,17 @@ async def parse_design_document(
 
     inter_link = (
         "Two-Way BLE 5.0 Proximity Banter (Carry-On Pro scans & greets Baggage Tag Sidekick on carousel)"
-        if len(units) > 1
-        else "Standalone Sensor-to-Audio Prototype"
+        if len(units) > 1 and "baggage" in family_name.lower()
+        else (
+            "BLE 5.0 Multi-Unit Device Link"
+            if len(units) > 1
+            else "Standalone Sensor-to-Audio Prototype"
+        )
+    )
+    device_link_protocol = build_default_device_link_protocol(
+        family_name,
+        units,
+        inter_device_link=inter_link,
     )
     return {
         "family_name": family_name,
@@ -859,6 +885,7 @@ async def parse_design_document(
         "units": units,
         "economics": economics,
         "inter_device_link": inter_link,
+        "device_link_protocol": device_link_protocol,
         "warnings": warnings,
     }
 
@@ -1124,6 +1151,11 @@ def assemble_design_blueprint(
     economics = list(blueprint.get("economics") or [])
     inter_link = str(blueprint.get("inter_device_link") or "")
     source_file = str(blueprint.get("source_filename") or "design_spec.md")
+    device_link_protocol = (
+        sanitize_device_link_protocol(blueprint["device_link_protocol"])
+        if isinstance(blueprint.get("device_link_protocol"), dict)
+        else build_default_device_link_protocol(family_name, units, inter_device_link=inter_link)
+    )
 
     created_projects: List[Dict[str, Any]] = []
     project_ids: List[str] = []
@@ -1211,6 +1243,7 @@ def assemble_design_blueprint(
             "unit_role": str(unit.get("role") or ""),
             "est_prototype_cost_usd": float(unit.get("est_prototype_cost_usd") or 0.0),
             "inter_device_link": inter_link,
+            "device_link_protocol": device_link_protocol,
             "misc_notes": list(unit.get("misc_notes") or []),
             "economics": economics,
             "source_filename": source_file,
@@ -1218,11 +1251,18 @@ def assemble_design_blueprint(
         saved = store.save_project(proj)
         created_projects.append(saved)
 
-    # Link sibling IDs across all created projects
+    # Bind created project_ids into protocol roles and link sibling IDs across all created projects
+    roles_bound = list(device_link_protocol.get("roles") or [])
+    for idx, pid in enumerate(project_ids):
+        if idx < len(roles_bound):
+            roles_bound[idx] = {**roles_bound[idx], "project_id": pid}
+    device_link_protocol = {**device_link_protocol, "roles": roles_bound}
+
     final_projects: List[Dict[str, Any]] = []
     for p in created_projects:
         fam = dict(p.get("product_family") or {})
         fam["sibling_project_ids"] = list(project_ids)
+        fam["device_link_protocol"] = device_link_protocol
         p["product_family"] = fam
         final_projects.append(store.save_project(p))
 

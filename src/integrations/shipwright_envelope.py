@@ -6,6 +6,7 @@ import hashlib
 import json
 from typing import Any, Dict, List, Optional
 
+from src.integrations.shipwright_auth import project_belongs_to_workspace
 from src.microbit.cad_kernel import check_cad_collisions, evaluate_cad_document
 from src.microbit.catalog import ACCESSORY_BY_ID, BOARD_PROFILES, validate_project_wiring
 from src.microbit.prototype_pack import (
@@ -254,10 +255,17 @@ def _unit_payload_from_project(project: Dict[str, Any]) -> Dict[str, Any]:
     }
 
 
-def _collect_family_projects(store: Any, project_id: str, include_siblings: bool) -> List[Dict[str, Any]]:
+def _collect_family_projects(
+    store: Any,
+    project_id: str,
+    include_siblings: bool,
+    workspace_id: Optional[str] = None,
+) -> List[Dict[str, Any]]:
     primary = store.get_project(project_id)
     if primary is None:
         return []
+    if workspace_id is not None and not project_belongs_to_workspace(primary, workspace_id):
+        raise PermissionError(f"Cross-tenant access denied for project: {project_id}")
     if not include_siblings:
         return [primary]
 
@@ -272,7 +280,7 @@ def _collect_family_projects(store: Any, project_id: str, include_siblings: bool
         if sid in seen:
             continue
         sib = store.get_project(sid)
-        if sib is not None:
+        if sib is not None and project_belongs_to_workspace(sib, workspace_id):
             ordered.append(sib)
             seen.add(sid)
 
@@ -280,6 +288,8 @@ def _collect_family_projects(store: Any, project_id: str, include_siblings: bool
         for cand in store.list_projects():
             cid = str(cand.get("id") or "")
             if cid in seen:
+                continue
+            if not project_belongs_to_workspace(cand, workspace_id):
                 continue
             cfam = dict(cand.get("product_family") or {})
             if str(cfam.get("family_id") or "").strip() == family_id:
@@ -296,6 +306,7 @@ def build_hardware_envelope_v2(
     revision_seq: Optional[int] = None,
     source: str = "twinscan",
     include_siblings: bool = True,
+    workspace_id: Optional[str] = None,
 ) -> Dict[str, Any]:
     """Serialize one project or its linked multi-unit family into ``hardware.envelope/v2``.
 
@@ -305,14 +316,21 @@ def build_hardware_envelope_v2(
         revision_seq: Optional monotonic sequence number override.
         source: Origin service tag (``twinscan`` or ``shipwright``).
         include_siblings: Whether to include sibling units sharing ``product_family``.
+        workspace_id: Optional verified tenant workspace ID for strict multi-tenant scoping.
 
     Returns:
         Canonical ``hardware.envelope/v2`` JSON dictionary.
 
     Raises:
         KeyError: If ``project_id`` is not found in ``store``.
+        PermissionError: If ``workspace_id`` does not own ``project_id``.
     """
-    projects = _collect_family_projects(store, project_id, include_siblings=include_siblings)
+    projects = _collect_family_projects(
+        store,
+        project_id,
+        include_siblings=include_siblings,
+        workspace_id=workspace_id,
+    )
     if not projects:
         raise KeyError(f"Project not found: {project_id}")
 
@@ -339,10 +357,11 @@ def build_hardware_envelope_v2(
         for idx, u in enumerate(units)
     ]
 
-    return {
+    out: Dict[str, Any] = {
         "schema_version": SCHEMA_VERSION,
         "family_id": family_id,
         "family_name": family_name,
+        "workspace_id": primary.get("workspace_id") or workspace_id,
         "revision": {"seq": seq, "sha256": sha, "source": source},
         "decisions": decisions,
         "units": units,
@@ -358,6 +377,10 @@ def build_hardware_envelope_v2(
         },
         "claims": list(fam.get("claims") or []),
     }
+    link_proto = primary.get("device_link_protocol") or fam.get("device_link_protocol")
+    if isinstance(link_proto, dict) and link_proto:
+        out["device_link_protocol"] = dict(link_proto)
+    return out
 
 
 def sync_hardware_envelope_v2(
@@ -365,6 +388,7 @@ def sync_hardware_envelope_v2(
     envelope: Dict[str, Any],
     *,
     force: bool = False,
+    workspace_id: Optional[str] = None,
 ) -> Dict[str, Any]:
     """Validate and apply an incoming ``hardware.envelope/v2`` payload with optimistic locking.
 
@@ -372,9 +396,15 @@ def sync_hardware_envelope_v2(
         store: Active ``MicrobitProjectStore``.
         envelope: Incoming ``hardware.envelope/v2`` payload from Shipwright.
         force: Bypass monotonic ``revision.seq`` conflict rejection when ``True``.
+        workspace_id: Optional verified tenant workspace ID enforced on updates and stamped
+            onto synced/created projects.
 
     Returns:
         Dictionary with ``ok``, ``conflict``, ``updated_project_ids``, and reconciled ``envelope``.
+
+    Raises:
+        ValueError: If schema version or units are invalid.
+        PermissionError: If any targeted project belongs to a different tenant workspace.
     """
     if str(envelope.get("schema_version") or "") != SCHEMA_VERSION:
         raise ValueError(f"Unsupported schema_version: expected {SCHEMA_VERSION!r}.")
@@ -389,20 +419,24 @@ def sync_hardware_envelope_v2(
         pid = str(u.get("project_id") or "").strip()
         if pid:
             existing = store.get_project(pid)
-            if existing is not None and not force:
-                stored_seq = int(existing.get("shipwright_revision_seq") or 0)
-                if incoming_seq < stored_seq:
-                    return {
-                        "ok": False,
-                        "conflict": True,
-                        "detail": f"Stale revision seq {incoming_seq} < stored {stored_seq} for project {pid}.",
-                        "stored_seq": stored_seq,
-                    }
+            if existing is not None:
+                if workspace_id is not None and not project_belongs_to_workspace(existing, workspace_id):
+                    raise PermissionError(f"Cross-tenant sync denied for project: {pid}")
+                if not force:
+                    stored_seq = int(existing.get("shipwright_revision_seq") or 0)
+                    if incoming_seq < stored_seq:
+                        return {
+                            "ok": False,
+                            "conflict": True,
+                            "detail": f"Stale revision seq {incoming_seq} < stored {stored_seq} for project {pid}.",
+                            "stored_seq": stored_seq,
+                        }
 
     updated_ids: List[str] = []
     next_seq = max(1, incoming_seq)
     family_id = str(envelope.get("family_id") or "")
     family_name = str(envelope.get("family_name") or "")
+    envelope_link_proto = envelope.get("device_link_protocol")
 
     for u in units:
         pid = str(u.get("project_id") or "").strip()
@@ -414,6 +448,8 @@ def sync_hardware_envelope_v2(
             prod_family["family_id"] = family_id
         if family_name and not prod_family.get("family_name"):
             prod_family["family_name"] = family_name
+        if isinstance(envelope_link_proto, dict) and envelope_link_proto and not prod_family.get("device_link_protocol"):
+            prod_family["device_link_protocol"] = dict(envelope_link_proto)
 
         if existing is not None:
             patch = dict(existing)
@@ -429,6 +465,8 @@ def sync_hardware_envelope_v2(
                 patch["cad_document"] = mechanics["cad_document"]
             if isinstance(behavior.get("sim_rules"), list):
                 patch["sim_rules"] = behavior["sim_rules"]
+            if workspace_id is not None:
+                patch["workspace_id"] = workspace_id
             patch["shipwright_revision_seq"] = next_seq
             saved = store.save_project(patch)
             updated_ids.append(saved["id"])
@@ -447,15 +485,22 @@ def sync_hardware_envelope_v2(
             created = store.create_project(
                 name=str(u.get("name") or u.get("unit_id") or "Shipwright Unit"),
                 board_id=str(u.get("board_id") or "xiao_esp32s3"),
-                attachments=attachments,
-                enclosure_config=mechanics.get("enclosure_config") or None,
-                cad_document=mechanics.get("cad_document") or None,
-                sim_rules=behavior.get("sim_rules") or None,
-                product_family=prod_family or None,
             )
+            if attachments:
+                created["attachments"] = attachments
+            if isinstance(mechanics.get("enclosure_config"), dict) and mechanics["enclosure_config"]:
+                created["enclosure_config"] = mechanics["enclosure_config"]
+            if isinstance(mechanics.get("cad_document"), dict) and mechanics["cad_document"]:
+                created["cad_document"] = mechanics["cad_document"]
+            if isinstance(behavior.get("sim_rules"), list):
+                created["sim_rules"] = behavior["sim_rules"]
+            if prod_family:
+                created["product_family"] = prod_family
+            if workspace_id is not None:
+                created["workspace_id"] = workspace_id
             created["shipwright_revision_seq"] = next_seq
-            store.save_project(created)
-            updated_ids.append(created["id"])
+            saved = store.save_project(created)
+            updated_ids.append(saved["id"])
 
     reconciled = build_hardware_envelope_v2(
         store,
@@ -463,6 +508,7 @@ def sync_hardware_envelope_v2(
         revision_seq=next_seq,
         source="twinscan",
         include_siblings=True,
+        workspace_id=workspace_id,
     )
     return {
         "ok": True,

@@ -18,6 +18,7 @@ import sys
 import tempfile
 import uuid
 import zipfile
+from xml.sax.saxutils import escape as xml_escape
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Sequence, Tuple
 
@@ -77,6 +78,10 @@ def sanitize_cad_document(raw: Optional[Dict[str, Any]]) -> Dict[str, Any]:
         doc["material_id"] = raw["material_id"]
     if isinstance(raw.get("printer_id"), str):
         doc["printer_id"] = raw["printer_id"]
+    if isinstance(raw.get("name"), str) and raw["name"].strip():
+        doc["name"] = raw["name"].strip()[:96]
+    if isinstance(raw.get("toolhead_map"), dict) and raw["toolhead_map"]:
+        doc["toolhead_map"] = {str(k)[:16]: str(v)[:120] for k, v in raw["toolhead_map"].items()}
     doc["nozzle_mm"] = round(max(0.2, min(1.2, float(raw.get("nozzle_mm", 0.4)))), 2)
     doc["infill_pct"] = int(max(10, min(100, int(raw.get("infill_pct", 25)))))
     doc["apply_shrinkage"] = bool(raw.get("apply_shrinkage", False))
@@ -166,7 +171,12 @@ def _manifold_to_trimesh(mf: m3d.Manifold) -> trimesh.Trimesh:
     m_mesh = mf.to_mesh()
     verts = np.asarray(m_mesh.vert_properties)[:, :3]
     faces = np.asarray(m_mesh.tri_verts)
-    return trimesh.Trimesh(vertices=verts, faces=faces, process=True)
+    tm = trimesh.Trimesh(vertices=verts, faces=faces, process=True)
+    if not tm.is_watertight:
+        raw = trimesh.Trimesh(vertices=verts, faces=faces, process=False)
+        if raw.is_watertight:
+            return raw
+    return tm
 
 
 def _rounded_box_manifold(w: float, l: float, h: float, r: float) -> m3d.Manifold:
@@ -357,7 +367,8 @@ def build_pro_hardware_case_features(
     env = compute_layout_envelope(board_id, attachments, (), clearance_mm=5.5 if is_xiao else 4.0)
     w = round(env["size_mm"][0] + 2.0 * wall + (6.0 if is_xiao else 0.0), 1)
     l = round(env["size_mm"][1] + 2.0 * wall + (6.0 if is_xiao else 0.0), 1)
-    h = round(max(24.0 if is_xiao else 26.0, env["size_mm"][2] + wall + 2.0), 1)
+    min_shell_h = max(24.0, 15.0 + 2.0 * wall) if board_id in {"xiao_esp32s3", "xiao_esp32s3_sense"} else (24.0 if is_xiao else 26.0)
+    h = round(max(min_shell_h, env["size_mm"][2] + wall + 2.0), 1)
     cx, cy = float(env["center_mm"][0]), float(env["center_mm"][1])
     corner_rad = round(min(w, l) * 0.42, 1) if shape_style == "puck" else 4.0
 
@@ -661,23 +672,155 @@ def evaluate_cad_document(
     return mesh, dfm, feature_errors
 
 
-def _export_3mf_bytes(
-    mesh: trimesh.Trimesh,
-    model_name: str = "Eigenia CAD Solid",
+def _build_snapmaker_u1_bodies(
+    base_mesh: trimesh.Trimesh,
     *,
-    printer_id: Optional[str] = None,
-    toolhead_map: Optional[Dict[str, str]] = None,
-) -> bytes:
-    """Serialize a watertight Trimesh to a 3MF Core Spec v1.2.3 archive with optional Snapmaker U1 metadata."""
-    verts = mesh.vertices
-    faces = mesh.faces
-    v_lines = [f'          <vertex x="{v[0]:.4f}" y="{v[1]:.4f}" z="{v[2]:.4f}" />' for v in verts]
-    t_lines = [f'          <triangle v1="{int(f[0])}" v2="{int(f[1])}" v3="{int(f[2])}" />' for f in faces]
-    model_xml = (
-        '<?xml version="1.0" encoding="UTF-8"?>\n'
-        '<model unit="millimeter" xml:lang="en-US" xmlns="http://schemas.microsoft.com/3dmanufacturing/core/2015/02">\n'
-        "  <resources>\n"
-        f'    <object id="1" name="{model_name}" type="model">\n'
+    board_id: str = "microbit_v2",
+    wall_mm: float = 2.4,
+    corner_radius_mm: float = 4.0,
+    boss_positions_xy: Sequence[Tuple[float, float]] = (),
+) -> Tuple[List[Dict[str, Any]], float]:
+    """Construct 4 distinct watertight Snapmaker U1 multi-extruder CAD bodies (T0..T3).
+
+    Guarantees ``>= 15.0 mm`` internal cavity height on T0 when ``board_id`` is
+    ``xiao_esp32s3`` or ``xiao_esp32s3_sense`` (clearing 11.8 mm pre-soldered
+    ``X004IJNBVP`` headers), and generates watertight companion bodies for:
+    - T0 (extruder 1): Main structural chassis shell
+    - T1 (extruder 2): 0.4 mm top accent / inlay trim plate
+    - T2 (extruder 3): TPU 95A perimeter bumper / gasket ring
+    - T3 (extruder 4): Support / M2 brass heat-set insert interface block
+
+    Args:
+        base_mesh: Evaluated main enclosure solid mesh.
+        board_id: Target controller board identifier.
+        wall_mm: Primary enclosure wall thickness in millimeters.
+        corner_radius_mm: Outer corner fillet radius in millimeters.
+        boss_positions_xy: Optional XY coordinates of M2/M3 heat-set bosses.
+
+    Returns:
+        Tuple of ``(bodies_list, internal_height_mm)``.
+    """
+    t0_mesh = base_mesh.copy()
+    if not t0_mesh.is_watertight:
+        t0_mesh = _manifold_to_trimesh(_trimesh_to_manifold(t0_mesh))
+
+    wall = max(1.2, float(wall_mm))
+    bounds = t0_mesh.bounds
+    min_x, min_y, min_z = float(bounds[0][0]), float(bounds[0][1]), float(bounds[0][2])
+    max_x, max_y, max_z = float(bounds[1][0]), float(bounds[1][1]), float(bounds[1][2])
+    w = max(12.0, max_x - min_x)
+    l = max(12.0, max_y - min_y)
+    h = max(4.0, max_z - min_z)
+
+    # Enforce >= 15.0 mm internal height for pre-soldered XIAO ESP32S3 (11.8 mm header stack)
+    if board_id in {"xiao_esp32s3", "xiao_esp32s3_sense"}:
+        min_outer_h = 15.0 + 2.0 * wall
+        if h < min_outer_h:
+            z_scale = min_outer_h / h
+            t0_mesh.apply_translation([0.0, 0.0, -min_z])
+            t0_mesh.apply_scale([1.0, 1.0, z_scale])
+            t0_mesh.apply_translation([0.0, 0.0, min_z])
+            bounds = t0_mesh.bounds
+            min_z, max_z = float(bounds[0][2]), float(bounds[1][2])
+            h = max_z - min_z
+
+    internal_height_mm = round(max(0.0, h - 2.0 * wall), 2)
+    cx = (min_x + max_x) * 0.5
+    cy = (min_y + max_y) * 0.5
+    rad = max(0.5, min(float(corner_radius_mm), min(w, l) * 0.4))
+
+    # T1: 0.4 mm top accent / inlay trim plate resting on top face
+    inlay_w = max(6.0, w - wall * 1.4)
+    inlay_l = max(6.0, l - wall * 1.4)
+    inlay_r = max(0.4, min(rad * 0.85, min(inlay_w, inlay_l) * 0.35))
+    t1_mf = _rounded_box_manifold(inlay_w, inlay_l, 0.4, inlay_r)
+    if inlay_w > 14.0 and inlay_l > 14.0:
+        inner_cut = _rounded_box_manifold(inlay_w - 4.8, inlay_l - 4.8, 1.0, max(0.3, inlay_r - 1.2)).translate(
+            [0.0, 0.0, -0.3]
+        )
+        t1_ring = t1_mf - inner_cut
+        if not t1_ring.is_empty():
+            t1_mf = t1_ring
+    t1_mf = t1_mf.translate([cx, cy, max_z])
+    t1_mesh = _manifold_to_trimesh(t1_mf)
+
+    # T2: TPU 95A perimeter bumper / gasket ring around chassis exterior
+    bumper_wall = 1.6
+    bumper_h = round(min(max(3.2, h * 0.24), 6.0), 2)
+    bumper_outer = _rounded_box_manifold(w + 2.0 * bumper_wall, l + 2.0 * bumper_wall, bumper_h, rad + bumper_wall)
+    bumper_inner = _rounded_box_manifold(w + 0.2, l + 0.2, bumper_h + 1.0, rad).translate([0.0, 0.0, -0.5])
+    t2_mf = (bumper_outer - bumper_inner).translate([cx, cy, min_z + 1.2])
+    t2_mesh = _manifold_to_trimesh(t2_mf)
+
+    # T3: Support / M2 brass heat-set insert interface block
+    blk_w = round(max(10.0, min(24.0, w * 0.36)), 2)
+    blk_l = round(max(8.0, min(16.0, l * 0.26)), 2)
+    blk_h = 2.4
+    t3_mf = _rounded_box_manifold(blk_w, blk_l, blk_h, 1.5)
+    # Add M2 brass-insert alignment bores (3.2mm OD M2 insert pilot holes)
+    hole_dx = max(2.8, blk_w * 0.28)
+    m2_holes = [
+        m3d.Manifold.cylinder(blk_h + 1.0, 1.6, 1.6, 20, center=False).translate([-hole_dx, 0.0, -0.5]),
+        m3d.Manifold.cylinder(blk_h + 1.0, 1.6, 1.6, 20, center=False).translate([hole_dx, 0.0, -0.5]),
+    ]
+    t3_drilled = t3_mf - m3d.Manifold.batch_boolean(m2_holes, m3d.OpType.Add)
+    if not t3_drilled.is_empty():
+        t3_mf = t3_drilled
+    # Anchor T3 neatly at the primary M2 boss / floor interface shelf
+    if boss_positions_xy:
+        bx, by = boss_positions_xy[0]
+        # Keep inside chassis footprint while resting on floor interface
+        t3_x = max(min_x + blk_w * 0.5 + 1.0, min(max_x - blk_w * 0.5 - 1.0, float(bx)))
+        t3_y = max(min_y + blk_l * 0.5 + 1.0, min(max_y - blk_l * 0.5 - 1.0, float(by)))
+    else:
+        t3_x, t3_y = cx, cy
+    t3_mf = t3_mf.translate([t3_x, t3_y, min_z + wall])
+    t3_mesh = _manifold_to_trimesh(t3_mf)
+
+    bodies = [
+        {
+            "object_id": 1,
+            "toolhead": "T0",
+            "extruder": 1,
+            "role": "main_chassis_shell",
+            "label": "Chassis Shell (T0)",
+            "mesh": t0_mesh,
+        },
+        {
+            "object_id": 2,
+            "toolhead": "T1",
+            "extruder": 2,
+            "role": "top_accent_inlay_0_4mm",
+            "label": "Top Accent Inlay 0.4mm (T1)",
+            "mesh": t1_mesh,
+        },
+        {
+            "object_id": 3,
+            "toolhead": "T2",
+            "extruder": 3,
+            "role": "tpu_95a_perimeter_bumper",
+            "label": "TPU 95A Perimeter Bumper Gasket (T2)",
+            "mesh": t2_mesh,
+        },
+        {
+            "object_id": 4,
+            "toolhead": "T3",
+            "extruder": 4,
+            "role": "support_m2_interface_block",
+            "label": "Support & M2 Brass Insert Interface Block (T3)",
+            "mesh": t3_mesh,
+        },
+    ]
+    return bodies, internal_height_mm
+
+
+def _mesh_to_3mf_object_xml(object_id: int, name: str, mesh: trimesh.Trimesh) -> str:
+    """Serialize one watertight Trimesh into a 3MF ``<object>`` XML block."""
+    safe_name = xml_escape(name, {'"': "&quot;"})
+    v_lines = [f'          <vertex x="{v[0]:.4f}" y="{v[1]:.4f}" z="{v[2]:.4f}" />' for v in mesh.vertices]
+    t_lines = [f'          <triangle v1="{int(f[0])}" v2="{int(f[1])}" v3="{int(f[2])}" />' for f in mesh.faces]
+    return (
+        f'    <object id="{object_id}" name="{safe_name}" type="model">\n'
         "      <mesh>\n"
         "        <vertices>\n"
         + "\n".join(v_lines)
@@ -686,13 +829,28 @@ def _export_3mf_bytes(
         + "\n".join(t_lines)
         + "\n        </triangles>\n"
         "      </mesh>\n"
-        "    </object>\n"
-        "  </resources>\n"
-        "  <build>\n"
-        '    <item objectid="1" />\n'
-        "  </build>\n"
-        "</model>\n"
+        "    </object>"
     )
+
+
+def _export_3mf_bytes(
+    mesh: trimesh.Trimesh,
+    model_name: str = "Eigenia CAD Solid",
+    *,
+    printer_id: Optional[str] = None,
+    toolhead_map: Optional[Dict[str, str]] = None,
+    board_id: str = "microbit_v2",
+    wall_mm: float = 2.4,
+    corner_radius_mm: float = 4.0,
+    boss_positions_xy: Sequence[Tuple[float, float]] = (),
+) -> bytes:
+    """Serialize watertight Trimesh geometry to a 3MF Core Spec v1.2.3 archive.
+
+    When ``printer_id == "snapmaker_u1"`` or ``toolhead_map`` is supplied, emits
+    4 distinct watertight ``<object id="1..4">`` bodies mapped to extruders
+    ``1..4`` in ``Metadata/model_settings.config`` and ``Metadata/snapmaker_u1_manifest.json``.
+    """
+    is_snapmaker_u1 = printer_id == "snapmaker_u1" or bool(toolhead_map)
     content_types = (
         '<?xml version="1.0" encoding="UTF-8"?>\n'
         '<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">\n'
@@ -708,40 +866,112 @@ def _export_3mf_bytes(
         '  <Relationship Target="/3D/3dmodel.model" Id="rel0" Type="http://schemas.microsoft.com/3dmanufacturing/2013/01/3dmodel" />\n'
         "</Relationships>\n"
     )
+
+    if is_snapmaker_u1:
+        effective_tools = dict(
+            toolhead_map
+            or {
+                "T0": "petg_chassis",
+                "T1": "petg_cream_accent_stitch",
+                "T2": "tpu_95a_gasket_bumper",
+                "T3": "pva_soluble_support",
+            }
+        )
+        bodies, internal_height_mm = _build_snapmaker_u1_bodies(
+            mesh,
+            board_id=board_id,
+            wall_mm=wall_mm,
+            corner_radius_mm=corner_radius_mm,
+            boss_positions_xy=boss_positions_xy,
+        )
+        object_blocks = [
+            _mesh_to_3mf_object_xml(b["object_id"], f"{model_name} — {b['label']}", b["mesh"])
+            for b in bodies
+        ]
+        build_items = [f'    <item objectid="{b["object_id"]}" />' for b in bodies]
+        model_xml = (
+            '<?xml version="1.0" encoding="UTF-8"?>\n'
+            '<model unit="millimeter" xml:lang="en-US" xmlns="http://schemas.microsoft.com/3dmanufacturing/core/2015/02">\n'
+            "  <resources>\n"
+            + "\n".join(object_blocks)
+            + "\n  </resources>\n"
+            "  <build>\n"
+            + "\n".join(build_items)
+            + "\n  </build>\n"
+            "</model>\n"
+        )
+
+        settings_blocks: List[str] = []
+        manifest_bodies: List[Dict[str, Any]] = []
+        for b in bodies:
+            oid = b["object_id"]
+            ext_idx = b["extruder"]
+            th = b["toolhead"]
+            safe_part = xml_escape(f"{model_name} {b['label']}", {'"': "&quot;"})
+            b_mesh: trimesh.Trimesh = b["mesh"]
+            extents = [round(float(b_mesh.bounds[1][i] - b_mesh.bounds[0][i]), 2) for i in range(3)]
+            settings_blocks.append(
+                f'  <object id="{oid}">\n'
+                f'    <metadata key="name" value="{safe_part}"/>\n'
+                f'    <metadata key="extruder" value="{ext_idx}"/>\n'
+                f'    <part id="{oid}" subtype="normal_part">\n'
+                f'      <metadata key="name" value="{safe_part}"/>\n'
+                f'      <metadata key="extruder" value="{ext_idx}"/>\n'
+                "    </part>\n"
+                "  </object>"
+            )
+            manifest_bodies.append(
+                {
+                    "object_id": oid,
+                    "toolhead": th,
+                    "extruder": ext_idx,
+                    "role": b["role"],
+                    "material": str(effective_tools.get(th) or th),
+                    "watertight": bool(b_mesh.is_watertight),
+                    "triangles": int(len(b_mesh.faces)),
+                    "extents_mm": extents,
+                }
+            )
+
+        model_settings_xml = (
+            '<?xml version="1.0" encoding="UTF-8"?>\n'
+            "<config>\n"
+            + "\n".join(settings_blocks)
+            + "\n</config>\n"
+        )
+        manifest = {
+            "printer_id": printer_id or "snapmaker_u1",
+            "bed_mm": [270, 270, 270],
+            "toolheads": 4,
+            "board_id": board_id,
+            "internal_height_mm": internal_height_mm,
+            "xiao_header_clearance_ok": (
+                internal_height_mm >= 15.0 if board_id in {"xiao_esp32s3", "xiao_esp32s3_sense"} else True
+            ),
+            "toolhead_map": effective_tools,
+            "bodies": manifest_bodies,
+        }
+    else:
+        model_xml = (
+            '<?xml version="1.0" encoding="UTF-8"?>\n'
+            '<model unit="millimeter" xml:lang="en-US" xmlns="http://schemas.microsoft.com/3dmanufacturing/core/2015/02">\n'
+            "  <resources>\n"
+            + _mesh_to_3mf_object_xml(1, model_name, mesh)
+            + "\n  </resources>\n"
+            "  <build>\n"
+            '    <item objectid="1" />\n'
+            "  </build>\n"
+            "</model>\n"
+        )
+        model_settings_xml = ""
+        manifest = {}
+
     buf = io.BytesIO()
     with zipfile.ZipFile(buf, "w", compression=zipfile.ZIP_DEFLATED) as zf:
         zf.writestr("[Content_Types].xml", content_types)
         zf.writestr("_rels/.rels", rels)
         zf.writestr("3D/3dmodel.model", model_xml)
-        if printer_id == "snapmaker_u1" or toolhead_map:
-            effective_tools = dict(
-                toolhead_map
-                or {
-                    "T0": "petg_chassis",
-                    "T1": "petg_cream_accent_stitch",
-                    "T2": "tpu_95a_gasket_bumper",
-                    "T3": "pva_soluble_support",
-                }
-            )
-            model_settings_xml = (
-                '<?xml version="1.0" encoding="UTF-8"?>\n'
-                "<config>\n"
-                '  <object id="1">\n'
-                f'    <metadata key="name" value="{model_name}"/>\n'
-                '    <metadata key="extruder" value="1"/>\n'
-                '    <part id="1" subtype="normal_part">\n'
-                f'      <metadata key="name" value="{model_name} Chassis (T0)"/>\n'
-                '      <metadata key="extruder" value="1"/>\n'
-                "    </part>\n"
-                "  </object>\n"
-                "</config>\n"
-            )
-            manifest = {
-                "printer_id": printer_id or "snapmaker_u1",
-                "bed_mm": [270, 270, 270],
-                "toolheads": 4,
-                "toolhead_map": effective_tools,
-            }
+        if is_snapmaker_u1:
             zf.writestr("Metadata/model_settings.config", model_settings_xml)
             zf.writestr("Metadata/snapmaker_u1_manifest.json", json.dumps(manifest, indent=2))
     return buf.getvalue()
@@ -1190,12 +1420,17 @@ def export_cad_mesh(
 
     f = fmt.lower().lstrip(".")
     if f == "3mf":
+        wall_mm, corner_rad, _, boss_positions_xy = _extract_split_lid_context(doc)
         return (
             _export_3mf_bytes(
                 out_mesh,
                 model_name=str(doc.get("name") or "Eigenia CAD Solid"),
                 printer_id=str(doc.get("printer_id") or "") or None,
                 toolhead_map=doc.get("toolhead_map") if isinstance(doc.get("toolhead_map"), dict) else None,
+                board_id=board_id,
+                wall_mm=wall_mm,
+                corner_radius_mm=corner_rad,
+                boss_positions_xy=boss_positions_xy,
             ),
             dfm,
         )

@@ -7,11 +7,16 @@ import base64
 import json
 import sys
 import uuid
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Optional, Tuple
 
 from fastapi import APIRouter, File, Form, HTTPException, Request, Response, UploadFile
 from pydantic import BaseModel, Field
 
+from src.db.shipwright_credentials import get_shipwright_credential
+from src.integrations.shipwright_auth import (
+    extract_verified_workspace_id,
+    project_belongs_to_workspace,
+)
 from src.microbit.bridge import (
     build_xiao_platformio_zip,
     deploy_micropython_code,
@@ -68,16 +73,95 @@ from src.microbit.prototype_pack import (
 router = APIRouter(prefix="/api/microbit", tags=["microbit"])
 
 
+def _get_repo(request: Request) -> Any:
+    runtime = getattr(request.app.state, "runtime", None)
+    return getattr(request.app.state, "twin_repo", None) or getattr(runtime, "repo", None)
+
+
 def _get_store(request: Request) -> MicrobitProjectStore:
     store = getattr(request.app.state, "microbit_store", None)
     if store is None:
         store = MicrobitProjectStore()
-        runtime = getattr(request.app.state, "runtime", None)
-        repo = getattr(request.app.state, "twin_repo", None) or getattr(runtime, "repo", None)
+        repo = _get_repo(request)
         if repo is not None:
             store.attach_repository(repo)
         request.app.state.microbit_store = store
     return store
+
+
+def _resolve_workspace_id(request: Request) -> Optional[str]:
+    """Verify optional Shipwright Bearer JWT on ``/api/microbit/*`` and return ``workspace_id``."""
+    auth_header = request.headers.get("authorization")
+    if not auth_header:
+        return None
+    try:
+        ws_id, _claims = extract_verified_workspace_id(
+            auth_header,
+            repo=_get_repo(request),
+            required=False,
+        )
+        return ws_id
+    except ValueError as exc:
+        raise HTTPException(status_code=401, detail=str(exc)) from exc
+
+
+def _get_scoped_project(
+    request: Request,
+    project_id: str,
+    *,
+    not_found_detail: str = "Hardware project not found.",
+) -> Tuple[MicrobitProjectStore, Dict[str, Any], Optional[str]]:
+    """Load a project and enforce multi-tenant ``workspace_id`` ownership when JWT is present."""
+    workspace_id = _resolve_workspace_id(request)
+    store = _get_store(request)
+    proj = store.get_project(project_id)
+    if proj is None:
+        raise HTTPException(status_code=404, detail=not_found_detail)
+    if workspace_id is not None and not project_belongs_to_workspace(proj, workspace_id):
+        raise HTTPException(
+            status_code=403,
+            detail="Cross-tenant access denied: project belongs to a different workspace.",
+        )
+    return store, proj, workspace_id
+
+
+def _resolve_ai_keys(request: Request) -> Dict[str, Any]:
+    """Resolve OpenRouter and Perplexity credentials (Shipwright Postgres -> app_settings -> config)."""
+    from src.app.config import get_settings
+
+    repo = _get_repo(request)
+    raw_settings = (repo.get_settings_raw() if (repo is not None and hasattr(repo, "get_settings_raw")) else {}) or {}
+    cfg = get_settings()
+    or_key = (
+        get_shipwright_credential("openrouter", "apiKey", repo=repo)
+        or str(getattr(cfg, "openrouter_api_key", "") or "").strip()
+        or None
+    )
+    pplx_key = (
+        get_shipwright_credential("perplexity", "apiKey", repo=repo)
+        or str(getattr(cfg, "perplexity_api_key", "") or "").strip()
+        or None
+    )
+    or_model = str(
+        raw_settings.get("openrouter_default_vision_model")
+        or raw_settings.get("openrouter_model")
+        or "google/gemini-2.5-flash"
+    ).strip()
+    or_res_model = str(
+        raw_settings.get("openrouter_research_model")
+        or getattr(cfg, "openrouter_research_model", "perplexity/sonar-pro")
+    ).strip()
+    pplx_base = str(
+        raw_settings.get("perplexity_base_url")
+        or getattr(cfg, "perplexity_base_url", "https://api.perplexity.ai")
+    ).strip()
+    return {
+        "openrouter_api_key": or_key,
+        "perplexity_api_key": pplx_key,
+        "openrouter_model": or_model,
+        "openrouter_research_model": or_res_model,
+        "perplexity_base_url": pplx_base,
+    }
 
 
 class CreateMicrobitProjectRequest(BaseModel):
@@ -214,19 +298,34 @@ async def get_microbit_catalog() -> Dict[str, Any]:
 
 @router.get("/projects")
 async def list_microbit_projects(request: Request) -> Dict[str, Any]:
-    """List all saved hardware prototype projects."""
+    """List saved hardware prototype projects, filtered by verified JWT ``workspace_id``."""
+    workspace_id = _resolve_workspace_id(request)
     projects = _get_store(request).list_projects()
+    if workspace_id is not None:
+        projects = [p for p in projects if project_belongs_to_workspace(p, workspace_id)]
     return {"ok": True, "projects": projects, "count": len(projects)}
+
+
+@router.get("/projects/{project_id}")
+async def get_microbit_project(request: Request, project_id: str) -> Dict[str, Any]:
+    """Fetch a single hardware prototype project with tenant ownership enforcement."""
+    _store, proj, _ws = _get_scoped_project(request, project_id, not_found_detail="micro:bit project not found.")
+    return {"ok": True, "project": proj}
 
 
 @router.post("/projects")
 async def create_microbit_project(request: Request, payload: CreateMicrobitProjectRequest) -> Dict[str, Any]:
     """Create a new hardware prototype project for micro:bit v2.2, Raspberry Pi 5, or PuppyPi Pro."""
-    proj = _get_store(request).create_project(
+    workspace_id = _resolve_workspace_id(request)
+    store = _get_store(request)
+    proj = store.create_project(
         name=payload.name,
         description=payload.description,
         board_id=payload.board_id,
     )
+    if workspace_id is not None:
+        proj["workspace_id"] = workspace_id
+        proj = store.save_project(proj)
     return {"ok": True, "project": proj}
 
 
@@ -237,10 +336,7 @@ async def update_microbit_project(
     payload: UpdateMicrobitProjectRequest,
 ) -> Dict[str, Any]:
     """Update a hardware project's target board, attached accessories, pins, or code."""
-    store = _get_store(request)
-    proj = store.get_project(project_id)
-    if proj is None:
-        raise HTTPException(status_code=404, detail="micro:bit project not found.")
+    store, proj, _ws = _get_scoped_project(request, project_id, not_found_detail="micro:bit project not found.")
     if payload.name is not None:
         proj["name"] = payload.name.strip()
     if payload.board_id is not None and payload.board_id in BOARD_PROFILES:
@@ -290,22 +386,14 @@ async def chat_with_microbit_copilot(
     from src.api.routes_policy import get_knowledge_store, get_policy_gate
     from src.microbit.ai_copilot import run_microbit_copilot_turn
 
-    store = _get_store(request)
-    proj = store.get_project(project_id)
-    if proj is None:
-        raise HTTPException(status_code=404, detail="micro:bit project not found.")
+    store, proj, _ws = _get_scoped_project(request, project_id, not_found_detail="micro:bit project not found.")
 
-    from src.app.config import get_settings
-
-    runtime = getattr(request.app.state, "runtime", None)
-    repo = getattr(request.app.state, "twin_repo", None) or getattr(runtime, "repo", None)
-    raw_settings = (repo.get_settings_raw() if (repo is not None and hasattr(repo, "get_settings_raw")) else {}) or {}
-    cfg = get_settings()
-    or_key = str(raw_settings.get("openrouter_api_key") or getattr(cfg, "openrouter_api_key", "") or "").strip() or None
-    or_model = str(raw_settings.get("openrouter_default_vision_model") or raw_settings.get("openrouter_model") or "google/gemini-2.5-flash").strip()
-    or_res_model = str(raw_settings.get("openrouter_research_model") or getattr(cfg, "openrouter_research_model", "perplexity/sonar-pro")).strip()
-    pplx_key = str(raw_settings.get("perplexity_api_key") or getattr(cfg, "perplexity_api_key", "") or "").strip() or None
-    pplx_base = str(raw_settings.get("perplexity_base_url") or getattr(cfg, "perplexity_base_url", "https://api.perplexity.ai")).strip()
+    ai_keys = _resolve_ai_keys(request)
+    or_key = ai_keys["openrouter_api_key"]
+    or_model = ai_keys["openrouter_model"]
+    or_res_model = ai_keys["openrouter_research_model"]
+    pplx_key = ai_keys["perplexity_api_key"]
+    pplx_base = ai_keys["perplexity_base_url"]
     policy_gate = get_policy_gate(request)
     rag_context = (
         get_knowledge_store(request).retrieve_context(
@@ -365,15 +453,11 @@ async def chat_with_microbit_copilot(
 @router.get("/research/models")
 async def list_hardware_research_models(request: Request) -> Dict[str, Any]:
     """List supported Perplexity Direct, OpenRouter Perplexity/Online, and Public Web research models."""
-    from src.app.config import get_settings
     from src.microbit.web_research import RESEARCH_MODEL_OPTIONS
 
-    runtime = getattr(request.app.state, "runtime", None)
-    repo = getattr(request.app.state, "twin_repo", None) or getattr(runtime, "repo", None)
-    raw_settings = (repo.get_settings_raw() if (repo is not None and hasattr(repo, "get_settings_raw")) else {}) or {}
-    cfg = get_settings()
-    or_key = str(raw_settings.get("openrouter_api_key") or getattr(cfg, "openrouter_api_key", "") or "").strip()
-    pplx_key = str(raw_settings.get("perplexity_api_key") or getattr(cfg, "perplexity_api_key", "") or "").strip()
+    ai_keys = _resolve_ai_keys(request)
+    or_key = str(ai_keys["openrouter_api_key"] or "").strip()
+    pplx_key = str(ai_keys["perplexity_api_key"] or "").strip()
     return {
         "ok": True,
         "models": RESEARCH_MODEL_OPTIONS,
@@ -393,26 +477,19 @@ async def run_project_hardware_research(
 ) -> Dict[str, Any]:
     """Run live internet research via Perplexity Direct, OpenRouter Perplexity, or Public Web."""
     from src.api.routes_policy import get_policy_gate
-    from src.app.config import get_settings
     from src.microbit.ai_copilot import compile_rules_to_board_code
     from src.microbit.web_research import (
         register_and_place_researched_component,
         run_hardware_web_research,
     )
 
-    store = _get_store(request)
-    proj = store.get_project(project_id)
-    if proj is None:
-        raise HTTPException(status_code=404, detail="Hardware project not found.")
+    store, proj, _ws = _get_scoped_project(request, project_id)
 
-    runtime = getattr(request.app.state, "runtime", None)
-    repo = getattr(request.app.state, "twin_repo", None) or getattr(runtime, "repo", None)
-    raw_settings = (repo.get_settings_raw() if (repo is not None and hasattr(repo, "get_settings_raw")) else {}) or {}
-    cfg = get_settings()
-    or_key = str(raw_settings.get("openrouter_api_key") or getattr(cfg, "openrouter_api_key", "") or "").strip() or None
-    or_res_model = str(raw_settings.get("openrouter_research_model") or getattr(cfg, "openrouter_research_model", "perplexity/sonar-pro")).strip()
-    pplx_key = str(raw_settings.get("perplexity_api_key") or getattr(cfg, "perplexity_api_key", "") or "").strip() or None
-    pplx_base = str(raw_settings.get("perplexity_base_url") or getattr(cfg, "perplexity_base_url", "https://api.perplexity.ai")).strip()
+    ai_keys = _resolve_ai_keys(request)
+    or_key = ai_keys["openrouter_api_key"]
+    or_res_model = ai_keys["openrouter_research_model"]
+    pplx_key = ai_keys["perplexity_api_key"]
+    pplx_base = ai_keys["perplexity_base_url"]
 
     gate = get_policy_gate(request)
     if gate is not None:
@@ -470,10 +547,7 @@ async def add_researched_component_to_project(
     from src.microbit.ai_copilot import compile_rules_to_board_code
     from src.microbit.web_research import register_and_place_researched_component
 
-    store = _get_store(request)
-    proj = store.get_project(project_id)
-    if proj is None:
-        raise HTTPException(status_code=404, detail="Hardware project not found.")
+    store, proj, _ws = _get_scoped_project(request, project_id)
 
     gate = get_policy_gate(request)
     if gate is not None:
@@ -508,18 +582,23 @@ async def add_researched_component_to_project(
 
 @router.delete("/projects/{project_id}")
 async def delete_microbit_project(request: Request, project_id: str) -> Dict[str, Any]:
-    """Delete a micro:bit prototype project."""
-    removed = _get_store(request).delete_project(project_id)
+    """Delete a micro:bit prototype project with multi-tenant workspace ownership enforcement."""
+    workspace_id = _resolve_workspace_id(request)
+    store = _get_store(request)
+    existing = store.get_project(project_id)
+    if existing is not None and workspace_id is not None and not project_belongs_to_workspace(existing, workspace_id):
+        raise HTTPException(
+            status_code=403,
+            detail="Cross-tenant access denied: project belongs to a different workspace.",
+        )
+    removed = store.delete_project(project_id)
     return {"ok": True, "removed": removed}
 
 
 @router.post("/projects/{project_id}/generate-code")
 async def generate_project_code(request: Request, project_id: str) -> Dict[str, Any]:
     """Auto-generate MicroPython code for all accessories attached to this project."""
-    store = _get_store(request)
-    proj = store.get_project(project_id)
-    if proj is None:
-        raise HTTPException(status_code=404, detail="micro:bit project not found.")
+    store, proj, _ws = _get_scoped_project(request, project_id, not_found_detail="micro:bit project not found.")
     code = generate_prototype_code(
         proj.get("attachments") or [],
         project_name=proj.get("name") or "Prototype",
@@ -533,10 +612,7 @@ async def generate_project_code(request: Request, project_id: str) -> Dict[str, 
 @router.post("/projects/{project_id}/enclosure/auto-fit")
 async def auto_fit_project_enclosure(request: Request, project_id: str) -> Dict[str, Any]:
     """Auto-fit a parametric 3D-printable enclosure around the project's live 3D hardware layout."""
-    store = _get_store(request)
-    proj = store.get_project(project_id)
-    if proj is None:
-        raise HTTPException(status_code=404, detail="Hardware project not found.")
+    store, proj, _ws = _get_scoped_project(request, project_id)
     fitted = auto_fit_enclosure_config(
         str(proj.get("board_id") or "microbit_v2"),
         proj.get("attachments") or [],
@@ -551,10 +627,7 @@ async def auto_fit_project_enclosure(request: Request, project_id: str) -> Dict[
 @router.post("/projects/{project_id}/enclosure/export.stl")
 async def export_project_enclosure_stl(request: Request, project_id: str) -> Response:
     """Export the project's parametric enclosure and custom 3D shapes as a slicer-ready binary STL (mm)."""
-    store = _get_store(request)
-    proj = store.get_project(project_id)
-    if proj is None:
-        raise HTTPException(status_code=404, detail="Hardware project not found.")
+    _store, proj, _ws = _get_scoped_project(request, project_id)
     cfg = proj.get("enclosure_config") or auto_fit_enclosure_config(
         str(proj.get("board_id") or "microbit_v2"),
         proj.get("attachments") or [],
@@ -584,10 +657,7 @@ async def create_shape_from_photo(
     payload: PhotoShapeRequest,
 ) -> Dict[str, Any]:
     """Convert an uploaded reference photo into a metric 3D-printable relief shape in the project."""
-    store = _get_store(request)
-    proj = store.get_project(project_id)
-    if proj is None:
-        raise HTTPException(status_code=404, detail="Hardware project not found.")
+    store, proj, _ws = _get_scoped_project(request, project_id)
     try:
         raw_b64 = payload.image_b64.split(",")[-1]
         img_bytes = base64.b64decode(raw_b64)
@@ -622,10 +692,7 @@ async def get_cad_materials_and_printers() -> Dict[str, Any]:
 @router.post("/projects/{project_id}/cad/pro-case")
 async def generate_pro_hardware_case(request: Request, project_id: str) -> Dict[str, Any]:
     """Generate a real CSG Boolean Feature Tree (Shell + M3 Heat-Set Bosses + Auto Cutouts + Vents)."""
-    store = _get_store(request)
-    proj = store.get_project(project_id)
-    if proj is None:
-        raise HTTPException(status_code=404, detail="Hardware project not found.")
+    store, proj, _ws = _get_scoped_project(request, project_id)
     doc = sanitize_cad_document(proj.get("cad_document"))
     doc["features"] = build_pro_hardware_case_features(
         str(proj.get("board_id") or "microbit_v2"),
@@ -646,10 +713,7 @@ async def import_cad_mesh_feature(
     operation: str = Form("join"),
 ) -> Dict[str, Any]:
     """Import an external .STL, .OBJ, or .GLB mesh into the project's CSG Feature Tree."""
-    store = _get_store(request)
-    proj = store.get_project(project_id)
-    if proj is None:
-        raise HTTPException(status_code=404, detail="Hardware project not found.")
+    store, proj, _ws = _get_scoped_project(request, project_id)
     raw = await file.read()
     try:
         meta = await asyncio.to_thread(save_imported_mesh_file, file.filename or "import.stl", raw)
@@ -681,10 +745,7 @@ async def import_cad_mesh_feature(
 @router.post("/projects/{project_id}/cad/evaluate")
 async def evaluate_project_cad(request: Request, project_id: str) -> Dict[str, Any]:
     """Evaluate the CSG Feature Tree and return full DFM printability telemetry."""
-    store = _get_store(request)
-    proj = store.get_project(project_id)
-    if proj is None:
-        raise HTTPException(status_code=404, detail="Hardware project not found.")
+    _store, proj, _ws = _get_scoped_project(request, project_id)
     doc = sanitize_cad_document(proj.get("cad_document"))
     _, dfm, _ = await asyncio.to_thread(
         evaluate_cad_document,
@@ -713,10 +774,7 @@ async def add_photo_cad_feature(
     payload: PhotoCadFeatureRequest,
 ) -> Dict[str, Any]:
     """Convert an uploaded picture into a JOIN (emboss) or CUT (deboss) CSG Feature Tree item."""
-    store = _get_store(request)
-    proj = store.get_project(project_id)
-    if proj is None:
-        raise HTTPException(status_code=404, detail="Hardware project not found.")
+    store, proj, _ws = _get_scoped_project(request, project_id)
     try:
         img_bytes = base64.b64decode(payload.image_b64.split(",")[-1])
         shp = create_photo_shape_spec(
@@ -759,10 +817,7 @@ async def get_project_cad_preview_glb(
     overhang: bool = False,
 ) -> Response:
     """Stream the exact manifold3d boolean-evaluated CAD solid as a Three.js-ready .GLB."""
-    store = _get_store(request)
-    proj = store.get_project(project_id)
-    if proj is None:
-        raise HTTPException(status_code=404, detail="Hardware project not found.")
+    _store, proj, _ws = _get_scoped_project(request, project_id)
     doc = sanitize_cad_document(proj.get("cad_document"))
     glb_bytes, dfm = await asyncio.to_thread(
         export_cad_mesh,
@@ -792,10 +847,7 @@ async def export_project_cad_file(
     plate: bool = True,
 ) -> Response:
     """Export the evaluated CSG solid as .3mf, .stl, .glb, or .step (with optional shrinkage compensation)."""
-    store = _get_store(request)
-    proj = store.get_project(project_id)
-    if proj is None:
-        raise HTTPException(status_code=404, detail="Hardware project not found.")
+    _store, proj, _ws = _get_scoped_project(request, project_id)
     clean_fmt = fmt.lower().lstrip(".")
     if clean_fmt not in {"stl", "3mf", "glb", "step"}:
         raise HTTPException(status_code=400, detail="Supported formats: stl, 3mf, glb, step.")
@@ -843,10 +895,7 @@ async def export_project_cad_file(
 @router.get("/projects/{project_id}/prototype/summary")
 async def get_project_prototype_summary(request: Request, project_id: str) -> Dict[str, Any]:
     """Return live 4-gate engineering readiness, power budget, BOM, wire cut list & bring-up checklist."""
-    store = _get_store(request)
-    proj = store.get_project(project_id)
-    if proj is None:
-        raise HTTPException(status_code=404, detail="Hardware project not found.")
+    _store, proj, _ws = _get_scoped_project(request, project_id)
     summary = await asyncio.to_thread(build_prototype_summary, proj)
     return {"ok": True, **summary}
 
@@ -854,10 +903,7 @@ async def get_project_prototype_summary(request: Request, project_id: str) -> Di
 @router.get("/projects/{project_id}/prototype/template.svg")
 async def get_project_mounting_template_svg(request: Request, project_id: str) -> Response:
     """Download a true 1:1 millimeter-scale SVG drill and mounting fit-check template."""
-    store = _get_store(request)
-    proj = store.get_project(project_id)
-    if proj is None:
-        raise HTTPException(status_code=404, detail="Hardware project not found.")
+    _store, proj, _ws = _get_scoped_project(request, project_id)
     svg_text = await asyncio.to_thread(generate_mounting_template_svg, proj)
     return Response(
         content=svg_text,
@@ -872,10 +918,7 @@ async def get_project_mounting_template_svg(request: Request, project_id: str) -
 @router.post("/projects/{project_id}/prototype/export.zip")
 async def export_project_prototype_zip(request: Request, project_id: str) -> Response:
     """Download the complete Open-Source Hardware Maker Release Package (.zip)."""
-    store = _get_store(request)
-    proj = store.get_project(project_id)
-    if proj is None:
-        raise HTTPException(status_code=404, detail="Hardware project not found.")
+    _store, proj, _ws = _get_scoped_project(request, project_id)
     zip_bytes, filename = await asyncio.to_thread(build_prototype_release_zip, proj)
     return Response(
         content=zip_bytes,
@@ -890,10 +933,7 @@ async def export_project_prototype_zip(request: Request, project_id: str) -> Res
 @router.get("/projects/{project_id}/pcb/layout")
 async def get_project_pcb_layout(request: Request, project_id: str) -> Dict[str, Any]:
     """Generate and return 2-layer carrier PCB geometry, traces, vias, and DRC checks."""
-    store = _get_store(request)
-    proj = store.get_project(project_id)
-    if proj is None:
-        raise HTTPException(status_code=404, detail="Hardware project not found.")
+    _store, proj, _ws = _get_scoped_project(request, project_id)
     layout = await asyncio.to_thread(generate_carrier_pcb_layout, proj)
     return {"ok": True, **layout}
 
@@ -901,10 +941,7 @@ async def get_project_pcb_layout(request: Request, project_id: str) -> Dict[str,
 @router.get("/projects/{project_id}/pcb/gerbers.zip")
 async def download_project_pcb_gerbers(request: Request, project_id: str) -> Response:
     """Download JLCPCB/PCBWay-ready RS-274X Gerber + Excellon NC Drill + BOM/CPL archive."""
-    store = _get_store(request)
-    proj = store.get_project(project_id)
-    if proj is None:
-        raise HTTPException(status_code=404, detail="Hardware project not found.")
+    _store, proj, _ws = _get_scoped_project(request, project_id)
     zbytes, zname = await asyncio.to_thread(export_gerbers_zip, proj)
     return Response(
         content=zbytes,
@@ -919,10 +956,7 @@ async def download_project_pcb_gerbers(request: Request, project_id: str) -> Res
 @router.get("/projects/{project_id}/pcb/kicad")
 async def download_project_kicad_pcb(request: Request, project_id: str) -> Response:
     """Download an editable KiCad 8/9 S-expression .kicad_pcb file."""
-    store = _get_store(request)
-    proj = store.get_project(project_id)
-    if proj is None:
-        raise HTTPException(status_code=404, detail="Hardware project not found.")
+    _store, proj, _ws = _get_scoped_project(request, project_id)
     kicad_txt, kicad_name = await asyncio.to_thread(export_kicad_pcb, proj)
     return Response(
         content=kicad_txt,
@@ -941,10 +975,7 @@ async def get_project_cad_collisions(
     clearance_mm: float = 0.0,
 ) -> Dict[str, Any]:
     """Run real 3D solid boolean interference (hardware ^ enclosure) on the live project."""
-    store = _get_store(request)
-    proj = store.get_project(project_id)
-    if proj is None:
-        raise HTTPException(status_code=404, detail="Hardware project not found.")
+    _store, proj, _ws = _get_scoped_project(request, project_id)
     report = await asyncio.to_thread(check_cad_collisions, proj, max(0.0, min(5.0, float(clearance_mm))))
     return {"ok": True, **report}
 
@@ -952,10 +983,7 @@ async def get_project_cad_collisions(
 @router.post("/projects/{project_id}/cad/auto-clear")
 async def auto_clear_project_cad_collisions(request: Request, project_id: str) -> Dict[str, Any]:
     """Carve material-tolerance clearance pockets for any colliding hardware components."""
-    store = _get_store(request)
-    proj = store.get_project(project_id)
-    if proj is None:
-        raise HTTPException(status_code=404, detail="Hardware project not found.")
+    store, proj, _ws = _get_scoped_project(request, project_id)
     result = await asyncio.to_thread(auto_clear_cad_collisions, proj)
     proj["cad_document"] = result["cad_document"]
     saved = store.save_project(proj)
@@ -1026,37 +1054,26 @@ async def run_project_visual_review(
     """Run multimodal OpenRouter Vision + deterministic CAD/ERC review on the active project."""
     from src.microbit.multimodal_critic import run_visual_layout_critic
 
-    store = _get_store(request)
-    proj = store.get_project(project_id)
-    if proj is None:
-        raise HTTPException(status_code=404, detail="Hardware project not found.")
-    runtime = getattr(request.app.state, "runtime", None)
-    repo = getattr(request.app.state, "twin_repo", None) or getattr(runtime, "repo", None)
-    raw_settings = (repo.get_settings_raw() if (repo is not None and hasattr(repo, "get_settings_raw")) else {}) or {}
-    or_key = str(raw_settings.get("openrouter_api_key") or "").strip() or None
-    or_model = str(raw_settings.get("openrouter_model") or "google/gemini-2.5-flash").strip()
+    _store, proj, _ws = _get_scoped_project(request, project_id)
+    ai_keys = _resolve_ai_keys(request)
     return await run_visual_layout_critic(
         proj,
         payload.canvas_image_b64,
-        openrouter_api_key=or_key,
-        openrouter_model=or_model,
+        openrouter_api_key=ai_keys["openrouter_api_key"],
+        openrouter_model=ai_keys["openrouter_model"],
     )
 
 
 @router.post("/design/parse")
 async def parse_full_design_text(request: Request, payload: ParseDesignRequest) -> Dict[str, Any]:
     """Parse pasted Markdown/Text/CSV/JSON design specification into a multi-unit Blueprint."""
-    from src.app.config import get_settings
     from src.microbit.design_importer import parse_design_document
 
-    runtime = getattr(request.app.state, "runtime", None)
-    repo = getattr(request.app.state, "twin_repo", None) or getattr(runtime, "repo", None)
-    raw_settings = (repo.get_settings_raw() if (repo is not None and hasattr(repo, "get_settings_raw")) else {}) or {}
-    cfg = get_settings()
+    ai_keys = _resolve_ai_keys(request)
     merged_settings = {
-        "openrouter_api_key": raw_settings.get("openrouter_api_key") or getattr(cfg, "openrouter_api_key", ""),
-        "perplexity_api_key": raw_settings.get("perplexity_api_key") or getattr(cfg, "perplexity_api_key", ""),
-        "perplexity_base_url": raw_settings.get("perplexity_base_url") or getattr(cfg, "perplexity_base_url", ""),
+        "openrouter_api_key": ai_keys["openrouter_api_key"] or "",
+        "perplexity_api_key": ai_keys["perplexity_api_key"] or "",
+        "perplexity_base_url": ai_keys["perplexity_base_url"],
     }
     try:
         blueprint = await parse_design_document(
@@ -1079,7 +1096,6 @@ async def parse_full_design_file(
     enrich_web: bool = Form(default=False),
 ) -> Dict[str, Any]:
     """Upload a full design specification file (.md, .txt, .csv, .json) and parse units & enclosures."""
-    from src.app.config import get_settings
     from src.microbit.design_importer import MAX_DESIGN_BYTES, parse_design_document
 
     raw_bytes = await file.read()
@@ -1087,14 +1103,11 @@ async def parse_full_design_file(
         raise HTTPException(status_code=400, detail="Design file exceeds 512 KB size limit.")
     content = raw_bytes.decode("utf-8", errors="replace")
 
-    runtime = getattr(request.app.state, "runtime", None)
-    repo = getattr(request.app.state, "twin_repo", None) or getattr(runtime, "repo", None)
-    raw_settings = (repo.get_settings_raw() if (repo is not None and hasattr(repo, "get_settings_raw")) else {}) or {}
-    cfg = get_settings()
+    ai_keys = _resolve_ai_keys(request)
     merged_settings = {
-        "openrouter_api_key": raw_settings.get("openrouter_api_key") or getattr(cfg, "openrouter_api_key", ""),
-        "perplexity_api_key": raw_settings.get("perplexity_api_key") or getattr(cfg, "perplexity_api_key", ""),
-        "perplexity_base_url": raw_settings.get("perplexity_base_url") or getattr(cfg, "perplexity_base_url", ""),
+        "openrouter_api_key": ai_keys["openrouter_api_key"] or "",
+        "perplexity_api_key": ai_keys["perplexity_api_key"] or "",
+        "perplexity_base_url": ai_keys["perplexity_base_url"],
     }
     try:
         blueprint = await parse_design_document(
@@ -1114,6 +1127,7 @@ async def build_design_units_on_canvas(request: Request, payload: BuildDesignReq
     """Assemble all units in a reviewed DesignBlueprint into linked canvas projects + CAD enclosures."""
     from src.microbit.design_importer import assemble_design_blueprint
 
+    workspace_id = _resolve_workspace_id(request)
     store = _get_store(request)
     try:
         result = await asyncio.to_thread(
@@ -1123,6 +1137,13 @@ async def build_design_units_on_canvas(request: Request, payload: BuildDesignReq
             build_enclosures=payload.build_enclosures,
             generate_firmware=payload.generate_firmware,
         )
+        if workspace_id is not None and isinstance(result.get("created_projects"), list):
+            scoped_projects: List[Dict[str, Any]] = []
+            for created in result["created_projects"]:
+                if isinstance(created, dict) and created.get("id"):
+                    created["workspace_id"] = workspace_id
+                    scoped_projects.append(store.save_project(created))
+            result["created_projects"] = scoped_projects
         return {"ok": True, "accessories": MICROBIT_ACCESSORIES, **result}
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
@@ -1136,17 +1157,13 @@ async def create_component_from_datasheet(
     """Extract specs from a sensor datasheet (text/image), register custom part, and generate driver."""
     from src.microbit.multimodal_critic import extract_component_from_datasheet
 
-    runtime = getattr(request.app.state, "runtime", None)
-    repo = getattr(request.app.state, "twin_repo", None) or getattr(runtime, "repo", None)
-    raw_settings = (repo.get_settings_raw() if (repo is not None and hasattr(repo, "get_settings_raw")) else {}) or {}
-    or_key = str(raw_settings.get("openrouter_api_key") or "").strip() or None
-    or_model = str(raw_settings.get("openrouter_model") or "google/gemini-2.5-flash").strip()
+    ai_keys = _resolve_ai_keys(request)
     res = await extract_component_from_datasheet(
         filename=payload.filename,
         raw_text=payload.raw_text,
         image_b64=payload.image_b64,
-        openrouter_api_key=or_key,
-        openrouter_model=or_model,
+        openrouter_api_key=ai_keys["openrouter_api_key"],
+        openrouter_model=ai_keys["openrouter_model"],
     )
     return {**res, "accessories": MICROBIT_ACCESSORIES}
 
@@ -1244,13 +1261,80 @@ async def deploy_to_microbit(request: Request, payload: DeployCodeRequest) -> Di
         raise HTTPException(status_code=502, detail=str(exc)) from exc
 
 
+class FieldTestRunRequest(BaseModel):
+    """Submit WebSerial, CSV, or JSON field telemetry for pass/fail hardware launch-gate evaluation."""
+
+    raw_text: Optional[str] = Field(default=None, max_length=500000)
+    telemetry_text: Optional[str] = Field(default=None, max_length=500000)
+    log_text: Optional[str] = Field(default=None, max_length=500000)
+    telemetry: Any = Field(default=None)
+    fmt: str = Field(default="auto", max_length=16)
+    criteria: Optional[Dict[str, Any]] = Field(default=None)
+    save_result: bool = Field(default=True)
+
+
+@router.get("/projects/{project_id}/field-tests")
+async def list_project_field_tests(request: Request, project_id: str) -> Dict[str, Any]:
+    """Return the project's normalized ``device_link_protocol`` and saved field-test runs."""
+    from src.microbit.field_test import sanitize_device_link_protocol
+
+    _store, proj, _ws = _get_scoped_project(request, project_id)
+    fam = proj.get("product_family") if isinstance(proj.get("product_family"), dict) else {}
+    protocol = sanitize_device_link_protocol(proj.get("device_link_protocol") or fam.get("device_link_protocol"))
+    return {
+        "ok": True,
+        "project_id": proj["id"],
+        "protocol": protocol,
+        "runs": list(proj.get("field_tests") or []),
+    }
+
+
+@router.post("/projects/{project_id}/field-tests")
+async def run_project_field_test(
+    request: Request,
+    project_id: str,
+    payload: FieldTestRunRequest,
+) -> Dict[str, Any]:
+    """Evaluate field-test telemetry logs against the project's ``device_link_protocol``."""
+    from src.microbit.field_test import evaluate_field_test_run
+
+    store, proj, _ws = _get_scoped_project(request, project_id)
+    raw_str = payload.raw_text
+    if raw_str is None:
+        raw_str = payload.telemetry_text if payload.telemetry_text is not None else payload.log_text
+    if raw_str is None and payload.telemetry is not None:
+        raw_str = payload.telemetry if isinstance(payload.telemetry, str) else json.dumps(payload.telemetry)
+    if not str(raw_str or "").strip():
+        raise HTTPException(status_code=400, detail="Field-test telemetry payload is empty.")
+
+    result = await asyncio.to_thread(
+        evaluate_field_test_run,
+        proj,
+        str(raw_str),
+        payload.criteria,
+        fmt=str(payload.fmt or "auto"),
+    )
+    if payload.save_result:
+        runs = list(proj.get("field_tests") or [])
+        runs.append(
+            {
+                "evaluated_at": result.get("evaluated_at"),
+                "passed": bool(result.get("passed")),
+                "summary": result.get("summary"),
+                "metrics": result.get("metrics"),
+                "checks": result.get("checks"),
+                "evidence_items": result.get("evidence_items"),
+            }
+        )
+        proj["field_tests"] = runs[-20:]
+        store.save_project(proj)
+    return result
+
+
 @router.get("/projects/{project_id}/firmware/platformio.zip")
 async def download_project_platformio_zip(request: Request, project_id: str) -> Response:
     """Download ready-to-flash Arduino IDE + PlatformIO firmware archive for a project."""
-    store = _get_store(request)
-    proj = store.get_project(project_id)
-    if proj is None:
-        raise HTTPException(status_code=404, detail="Hardware project not found.")
+    _store, proj, _ws = _get_scoped_project(request, project_id)
     zbytes, zname = await asyncio.to_thread(build_xiao_platformio_zip, proj)
     return Response(
         content=zbytes,

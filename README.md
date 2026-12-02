@@ -51,6 +51,11 @@ Every capability below was built and tested against a real **Hiwonder PuppyPi Pr
 
 ## What's New in `v2.6.0`
 
+- **Unified `hardware-engine` SaaS Backend, Postgres-Only Secrets & Merged Shipwright Planner:**
+  - **PostgreSQL-First Credential Reader (`src/db/shipwright_credentials.py`):** Resolves `openrouter.apiKey`, `perplexity.apiKey`, and `twinscan.sharedSecret` directly from Shipwright's PostgreSQL `credentials` table (with 30s TTL cache + automatic invalidation on JWT auth miss / secret rotation), eliminating duplicate secret environment variables.
+  - **Multi-Tenant Workspace Isolation:** Extracts verified `workspace_id` from HS256 JWT claims across `/api/integrations/shipwright/*` and `/api/microbit/projects*`, stamping tenant ownership onto created/synced projects and blocking cross-tenant reads, updates, syncs, deletions, and jobs (`403`).
+  - **Merged Shipwright Planner (`src/planner/`, `src/api/routes_planner.py`):** Serves `POST /plan`, `POST /route`, `POST /impact`, `POST /harness`, `GET /enclosure/health`, `POST /enclosure/yapp`, and `GET /planner/health` directly from `hardware-engine` so `PLANNER_URL` points straight to the unified backend.
+  - **Merged Planner Dependencies (`src/planner/requirements.lock`, `Dockerfile.backend`):** Installs `networkx==3.4.2`, `graphviz==0.21`, `PyYAML==6.0.3`, `wireviz==0.4.1`, and OS packages `graphviz` + `openscad` (with vendored MIT `YAPP_Box v3.3.8` in `src/planner/vendor/yapp_box/`). Both `wireviz` (GPL-3.0) and `openscad` remain strictly isolated subprocesses and are never imported or linked into Python.
 - **7 Hardware Lab Starting Bases (`/microbit`):**
   - Build and save independent projects around **Seeed Studio XIAO MG24 Sense** (`VID 0x2886 / PID 0x0062`, `21×17.8 mm` EFR32MG24, Arduino C++ / Matter / BLE 5.3), **BBC micro:bit v2.2**, **Raspberry Pi 5 (16 GB)**, **Raspberry Pi 4 Model B (8 GB)**, **PuppyPi Pro + LD19 LiDAR**, **Raspberry Pi Zero 2 W**, and **Universal 40-Pin Linux Pi SBC**.
   - Interactive `+ New` Hardware Basis Picker, `[board]` tags in project selector, board-accurate 1:1 mm Three.js PBR meshes, automatic pin-mapping across all Hiwonder & custom accessories, ERC (`D4`/`D5` I2C, `D10` PWM), Arduino `.ino` + PlatformIO `.zip` generation, and 2-layer RS-274X Carrier PCB export (`DRC: PASS`).

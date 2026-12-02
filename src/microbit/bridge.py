@@ -17,9 +17,16 @@ import select
 import sys
 import time
 import zipfile
-from typing import Any, Dict, Optional, Tuple
+from typing import Any, Dict, List, Optional, Sequence, Tuple
 
-from src.microbit.catalog import BOARD_PROFILES
+from src.microbit.catalog import (
+    ACCESSORY_BY_ID,
+    BOARD_PROFILES,
+    _detect_xiao_capabilities,
+    generate_prototype_code,
+    validate_project_wiring,
+)
+from src.microbit.field_test import sanitize_device_link_protocol
 
 MAX_BRIDGE_RETRIES = 3
 
@@ -314,14 +321,298 @@ def probe_board_hardware(
     }
 
 
-def build_xiao_platformio_zip(project: Dict[str, Any]) -> Tuple[bytes, str]:
-    """Build a ready-to-flash Arduino IDE + PlatformIO firmware archive for Seeed XIAO boards."""
+def _build_platformio_lib_deps(
+    board_id: str,
+    attachments: Sequence[Dict[str, Any]],
+    project_name: str = "",
+    device_link_protocol: Optional[Dict[str, Any]] = None,
+) -> List[str]:
+    """Compute real PlatformIO ``lib_deps`` entries matching the board and attached accessories."""
+    caps = _detect_xiao_capabilities(
+        attachments,
+        board_id,
+        project_name=project_name,
+        device_link_protocol=device_link_protocol,
+    )
+    deps: List[str] = []
+    if caps["ble_role"] == "central" and board_id in {"xiao_esp32s3", "xiao_esp32s3_sense"}:
+        deps.append("h2zero/NimBLE-Arduino@^1.4.2")
+    elif caps["ble_role"] == "peripheral" and board_id == "xiao_nrf52840":
+        deps.append("arduino-libraries/ArduinoBLE@^1.3.6")
+    if caps["has_lsm6ds3"]:
+        deps.append("sparkfun/SparkFun LSM6DS3 Breakout@^1.0.3")
+    if caps["has_dfplayer_pro"]:
+        deps.append("dfrobot/DFRobot_DF1201S@^1.0.2")
+    elif caps["has_dfplayer_mini"]:
+        deps.append("dfrobot/DFRobotDFPlayerMini@^1.0.6")
+    if caps["has_mpu6050"]:
+        deps.append("adafruit/Adafruit MPU6050@^2.2.6")
+    att_ids = {str(a.get("accessory_id") or "").lower() for a in attachments}
+    if "oled_ssd1306" in att_ids:
+        deps.append("adafruit/Adafruit SSD1306@^2.5.10")
+    if "neopixel_8" in att_ids:
+        deps.append("adafruit/Adafruit NeoPixel@^1.12.3")
+    return deps
+
+
+def build_wiring_and_bringup_md(project: Dict[str, Any]) -> str:
+    """Generate a hardware-accurate pin-by-pin wiring sheet and cold-test bring-up guide.
+
+    Includes explicit power rail safety rules (e.g. wiring NS4168/MAX98357A Class-D
+    amps to ``VBAT`` instead of ``3V3`` LDO, and CRITICAL 6V series -> 3.0V parallel
+    rewiring + UL 4200A M2 captive screw checks for ``qteatak_2xcr2032_switch_holder``),
+    cold-test multimeter continuity/voltage checks, and multi-device link protocol notes.
+
+    Args:
+        project: Hardware project dictionary containing ``board_id``, ``attachments``,
+            optional ``sim_rules``, and optional ``device_link_protocol``.
+
+    Returns:
+        Markdown document string for ``WIRING_AND_BRINGUP.md``.
+    """
+    bid = str(project.get("board_id") or "xiao_mg24_sense")
+    profile = BOARD_PROFILES.get(bid) or BOARD_PROFILES["xiao_mg24_sense"]
+    board_name = str(profile.get("name") or bid)
+    proj_name = str(project.get("name") or f"{bid} Prototype")
+    attachments = list(project.get("attachments") or [])
+    fam = project.get("product_family") if isinstance(project.get("product_family"), dict) else {}
+    raw_proto = project.get("device_link_protocol") or fam.get("device_link_protocol")
+    protocol = sanitize_device_link_protocol(raw_proto) if isinstance(raw_proto, dict) else None
+    caps = _detect_xiao_capabilities(
+        attachments,
+        bid,
+        project_name=proj_name,
+        device_link_protocol=protocol,
+    )
+    usb_ids = profile.get("usb_ids") or {}
+    vid_pid = f"{usb_ids.get('vid', '0x2886')}:{usb_ids.get('pid', '0x0062')}"
+
+    lines: List[str] = [
+        f"# Wiring & Cold-Test Bring-Up Sheet — {proj_name}",
+        "",
+        f"- **Controller Board:** {board_name} (`{bid}`)",
+        f"- **MCU / Logic Level:** {profile.get('mcu', '3.3V MCU')} (`{profile.get('logic_v', 3.3)}V` logic)",
+        f"- **USB VID:PID:** `{vid_pid}` (Serial Monitor / WebSerial `115200` baud)",
+    ]
+    if bid in {"xiao_esp32s3", "xiao_esp32s3_sense"}:
+        lines.append("- **Mechanical Clearance:** Pre-soldered `X004IJNBVP` header height is `11.8 mm` -> enclosure internal cavity MUST be `>= 15.0 mm`.")
+
+    # Critical Safety Callouts
+    safety_notes: List[str] = []
+    if caps["has_cr2032"]:
+        safety_notes.append(
+            "> **CRITICAL SAFETY WARNING (`qteatak_2xcr2032_switch_holder` — 6V Series -> 3.0V Parallel Rewiring + UL 4200A):**\n"
+            "> Stock QTEATAK 2xCR2032 holders wire both cells in **6.0V series**, which will **instantly destroy** a 3.3V XIAO nRF52840 / MG24!\n"
+            "> 1. **Rewire the holder to 3.0V parallel** (tie both `+` tabs together and both `-` tabs together, or insert a dedicated 3.3V low-Iq LDO).\n"
+            "> 2. **Verify `<= 3.25V` DC open-circuit on a multimeter** BEFORE connecting to the XIAO `3V3`/`BAT+` rail.\n"
+            "> 3. **UL 4200A / Reese's Law Compliance:** Secure the coin-cell enclosure cover with a captive **M2 brass heat-set insert + M2 machine screw** (tool required to open)."
+        )
+    if caps["has_i2s_amp"]:
+        safety_notes.append(
+            "> **POWER RAIL RULE (NS4168 / MAX98357A Class-D Audio Amp -> `VBAT`, NEVER `3V3`):**\n"
+            "> Wire amplifier `VCC` directly to **`VBAT`** (3.7V Li-Po `BAT+` or 5V `VBUS`), **NOT** the XIAO `3V3` LDO pin! Loud 3W audio transients pull 400-600mA peaks and will brown out the MCU if fed from `3V3`."
+        )
+    if caps["has_fsr"]:
+        safety_notes.append(
+            "> **ADC1 PIN RULE (FSR408 Handle Strip):**\n"
+            "> Keep the FSR408 + 10kΩ pull-down voltage divider strictly on **`D0` (ESP32-S3 ADC1)** — ADC2 pins fail while BLE radio is active."
+        )
+    if caps["has_dfplayer_pro"] or caps["has_dfplayer_mini"]:
+        safety_notes.append(
+            "> **UART PROTECTION RULE (DFPlayer Pro / Mini):**\n"
+            "> Place a **1 kΩ series resistor** between XIAO `D6 (TX)` and DFPlayer `RX` to suppress audio ground-loop whine and protect 3.3V/5V UART pins."
+        )
+
+    if safety_notes:
+        lines.extend(["", "## Critical Hardware Safety Warnings", ""])
+        for note in safety_notes:
+            lines.append(note)
+            lines.append("")
+
+    # Pin-by-Pin Wiring Table
+    lines.extend(
+        [
+            "## Pin-by-Pin Wiring Table",
+            "",
+            "| # | Module / Accessory | Module Pin | XIAO / Board Pin | Rail / Bus Notes |",
+            "|---|---|---|---|---|",
+        ]
+    )
+
+    row_idx = 1
+    if attachments:
+        for att in attachments:
+            acc_id = str(att.get("accessory_id") or "")
+            spec = ACCESSORY_BY_ID.get(acc_id) or {}
+            label = str(att.get("label") or spec.get("name") or acc_id)
+            sig_pin = str(att.get("pin") or spec.get("default_pin") or "D0").upper()
+            sec_pin = str(att.get("secondary_pin") or spec.get("secondary_pin") or "").upper()
+            aid_l = f"{acc_id} {label}".lower()
+
+            if "ns4168" in aid_l or "max98357" in aid_l or "i2s" in str(spec.get("protocol") or "").lower():
+                for m_pin, b_pin, note in [
+                    ("VCC / VIN", "VBAT (BAT+ / 5V)", "Power directly from VBAT/5V — NEVER 3V3 LDO"),
+                    ("GND", "GND", "Common ground (keep lead short)"),
+                    ("BCLK", sig_pin or "D1", "I2S Bit Clock"),
+                    ("LRCK / WS", sec_pin or "D2", "I2S Word Select"),
+                    ("DIN / SDATA", "D3", "I2S Serial Audio Data"),
+                ]:
+                    lines.append(f"| {row_idx} | {label} | `{m_pin}` | `{b_pin}` | {note} |")
+                    row_idx += 1
+            elif "dfplayer_pro" in aid_l or "dfplayer pro" in aid_l:
+                for m_pin, b_pin, note in [
+                    ("VIN", "5V / VBAT (or 3.3V)", "3.3V-5.0V supply; 128MB USB-C onboard flash"),
+                    ("GND", "GND", "Common ground"),
+                    ("RX", f"{sig_pin or 'D6'} (via 1kΩ)", "UART TX -> 1kΩ series resistor -> DFPlayer RX (115200 baud)"),
+                    ("TX", sec_pin or "D7", "DFPlayer TX -> XIAO RX"),
+                    ("SPK+ / SPK-", "Speaker +/-", "Direct 3W/0.5W speaker terminals"),
+                ]:
+                    lines.append(f"| {row_idx} | {label} | `{m_pin}` | `{b_pin}` | {note} |")
+                    row_idx += 1
+            elif "lsm6ds3" in aid_l:
+                for m_pin, b_pin, note in [
+                    ("VCC", "3V3", "3.3V regulated rail"),
+                    ("GND", "GND", "Common ground"),
+                    ("SDA", sig_pin or "D4", "Hardware I2C SDA (addr `0x6A`, SA0/SDO=GND)"),
+                    ("SCL", sec_pin or "D5", "Hardware I2C SCL"),
+                ]:
+                    lines.append(f"| {row_idx} | {label} | `{m_pin}` | `{b_pin}` | {note} |")
+                    row_idx += 1
+            elif "fsr408" in aid_l or "fsr_408" in aid_l:
+                for m_pin, b_pin, note in [
+                    ("Lead 1", "3V3", "3.3V excitation rail"),
+                    ("Lead 2 (Sense Node)", sig_pin or "D0", "ADC1 input (junction with 10kΩ pull-down to GND)"),
+                ]:
+                    lines.append(f"| {row_idx} | {label} | `{m_pin}` | `{b_pin}` | {note} |")
+                    row_idx += 1
+            elif "resistor_10k" in aid_l:
+                lines.append(f"| {row_idx} | {label} | `10kΩ Leg 1 -> D0, Leg 2 -> GND` | `D0 / GND` | Pull-down resistor for FSR408 voltage divider |")
+                row_idx += 1
+            elif "cr2032" in aid_l:
+                for m_pin, b_pin, note in [
+                    ("POS (+) — REWIRED 3.0V PARALLEL", "3V3 / BAT+", "CRITICAL: Verify 3.0V parallel (NOT 6V series!) before connecting"),
+                    ("NEG (-)", "GND", "Common ground; enclose under UL 4200A M2 captive screw"),
+                ]:
+                    lines.append(f"| {row_idx} | {label} | `{m_pin}` | `{b_pin}` | {note} |")
+                    row_idx += 1
+            else:
+                erc = validate_project_wiring([att], board_id=bid)
+                steps = erc.get("wiring_steps") or []
+                if steps:
+                    for st in steps:
+                        lines.append(
+                            f"| {row_idx} | {label} | `{st['from_pin']}` | `{st['to_pin']}` | {spec.get('protocol', 'GPIO')} |"
+                        )
+                        row_idx += 1
+                else:
+                    lines.append(f"| {row_idx} | {label} | `SIG` | `{sig_pin}` | {spec.get('protocol', 'GPIO')} |")
+                    row_idx += 1
+    else:
+        lines.append("| 1 | Onboard Peripherals | `USB-C` | `VBUS / GND` | No external accessories attached |")
+
+    # Cold-Test Multimeter Checklist
+    lines.extend(
+        [
+            "",
+            "## Cold-Test Multimeter Bring-Up Checklist",
+            "",
+            "Perform every check in order **before** powering the XIAO board:",
+            "",
+            "1. **Power OFF — Continuity / Short Check (Multimeter Continuity / Ω mode):**",
+            "   - Probe `3V3` <-> `GND`: must read **open / > 10 kΩ** (NO continuity beep).",
+            "   - Probe `VBAT / 5V` <-> `GND`: must read **open / > 10 kΩ** (NO continuity beep).",
+            "   - Probe `D4 (SDA)` <-> `D5 (SCL)`: verify no solder bridge between adjacent header pins.",
+            "2. **Power Source Open-Circuit Voltage Check (Multimeter DC Volts mode, MCU disconnected):**",
+        ]
+    )
+    if caps["has_cr2032"]:
+        lines.append("   - Measure QTEATAK 2xCR2032 holder leads with switch ON: MUST read **`2.90V – 3.25V` (3.0V parallel)**. If it reads `~6.0V`, STOP and rewire from series to parallel immediately!")
+    else:
+        lines.append("   - Measure battery / USB-C supply rail: `3.60V – 4.20V` (1S Li-Po) or `4.85V – 5.15V` (USB-C VBUS).")
+    if caps["has_i2s_amp"]:
+        lines.append("   - Confirm NS4168 / MAX98357A `VCC` has continuity to `VBAT`/`5V` and **zero continuity** to `3V3`.")
+    if caps["has_fsr"]:
+        lines.append("   - Measure `D0` to `GND` resistance with FSR untouched: should read **`~10.0 kΩ`** (10kΩ pull-down verified); pressing FSR smoothly drops resistance.")
+    lines.extend(
+        [
+            "3. **Power ON — Live Rail & WebSerial Bring-Up (`115200` baud):**",
+            "   - Connect USB-C, flash via `pio run -t upload`, and open Serial Monitor / WebSerial at `115200` baud.",
+            f"   - Confirm boot JSON banner: `{{\"event\":\"boot\",\"board\":\"{bid}\",...}}`.",
+            "   - Verify `3V3` pin sits at `3.25V – 3.35V` under load with zero brownout resets.",
+        ]
+    )
+
+    if protocol:
+        tr = protocol.get("trigger_rules") or {}
+        ps = protocol.get("payload_schema") or {}
+        lines.extend(
+            [
+                "",
+                "## Multi-Device Link Protocol Summary",
+                "",
+                f"- **Protocol:** {protocol.get('protocol_name')} (`{protocol.get('transport')}`)",
+                f"- **RSSI Hysteresis:** Trigger `>= {tr.get('trigger_rssi_dbm', -68)} dBm` / Rearm `<= {tr.get('rearm_rssi_dbm', -82)} dBm` / Cooldown `{tr.get('cooldown_s', 30)}s`",
+                f"- **Payload Frame:** AD Type `{ps.get('ad_type', '0xFF')}`, Manufacturer ID `{ps.get('manufacturer_id', '0xFFFF')}`, `{ps.get('byte_length', 10)}` bytes (`{ps.get('crc_mode', 'crc8')}`)",
+            ]
+        )
+        roles = protocol.get("roles") or []
+        if roles:
+            lines.append("- **Roles:** " + ", ".join(f"`{r.get('unit_id')}` ({r.get('role')}, `{r.get('board_id')}`)" for r in roles))
+
+    return "\n".join(lines) + "\n"
+
+
+def build_xiao_platformio_zip(
+    project: Dict[str, Any],
+    *,
+    regenerate_firmware: bool = False,
+) -> Tuple[bytes, str]:
+    """Build a compile-ready PlatformIO + Arduino firmware archive with ``WIRING_AND_BRINGUP.md``.
+
+    Dynamically populates ``platformio.ini`` ``lib_deps``, generates hardware-accurate
+    ``src/main.cpp`` (when missing/stub or ``regenerate_firmware=True``), and bundles
+    ``WIRING_AND_BRINGUP.md`` + ``FLASH_INSTRUCTIONS.md``.
+
+    Args:
+        project: Hardware project dict (``board_id``, ``name``, ``attachments``,
+            optional ``sim_rules``, ``device_link_protocol``, ``code``).
+        regenerate_firmware: Force fresh hardware-accurate C++ codegen from attachments.
+
+    Returns:
+        Tuple of ``(zip_bytes, archive_filename)``.
+    """
     bid = str(project.get("board_id") or "xiao_mg24_sense")
     profile = BOARD_PROFILES.get(bid) or BOARD_PROFILES["xiao_mg24_sense"]
     board_name = str(profile.get("name") or "Seeed Studio XIAO")
     raw_name = str(project.get("name") or f"{bid}_prototype")
     slug = "".join(c if c.isalnum() or c in "-_" else "_" for c in raw_name)[:40].strip("_") or f"{bid}_prototype"
-    code = str(project.get("code") or f"// {board_name} Firmware\n")
+    attachments = list(project.get("attachments") or [])
+    sim_rules = list(project.get("sim_rules") or [])
+    fam = project.get("product_family") if isinstance(project.get("product_family"), dict) else {}
+    raw_proto = project.get("device_link_protocol") or fam.get("device_link_protocol")
+    protocol = sanitize_device_link_protocol(raw_proto) if isinstance(raw_proto, dict) else None
+
+    existing_code = str(project.get("code") or "").strip()
+    if regenerate_firmware or not existing_code or ("#include" not in existing_code and attachments):
+        code = generate_prototype_code(
+            attachments,
+            project_name=raw_name,
+            board_id=bid,
+            sim_rules=sim_rules,
+            device_link_protocol=protocol,
+        )
+    else:
+        code = str(project.get("code"))
+
+    lib_deps = _build_platformio_lib_deps(
+        bid,
+        attachments,
+        project_name=raw_name,
+        device_link_protocol=protocol,
+    )
+    lib_deps_block = ""
+    if lib_deps:
+        lib_deps_block = "lib_deps =\n" + "".join(f"  {dep}\n" for dep in lib_deps)
 
     if bid in {"xiao_esp32s3", "xiao_esp32s3_sense"}:
         platformio_ini = (
@@ -331,6 +622,9 @@ def build_xiao_platformio_zip(project: Dict[str, Any]) -> Tuple[bytes, str]:
             "board = seeed_xiao_esp32s3\n"
             "framework = arduino\n"
             "monitor_speed = 115200\n"
+            "build_flags =\n"
+            "  -DARDUINO_USB_CDC_ON_BOOT=1\n"
+            f"{lib_deps_block}"
         )
         usb_note = "`0x303A:0x1001` (`/dev/cu.usbmodem*` on macOS)"
     elif bid == "esp32_cam_ov2640":
@@ -341,41 +635,47 @@ def build_xiao_platformio_zip(project: Dict[str, Any]) -> Tuple[bytes, str]:
             "board = esp32cam\n"
             "framework = arduino\n"
             "monitor_speed = 115200\n"
+            f"{lib_deps_block}"
         )
         usb_note = "`0x1A86:0x7523` (USB-TTL UART @ 115200)"
     elif bid == "xiao_nrf52840":
         platformio_ini = (
-            "; Eigenia TwinScan Studio — PlatformIO Config for Seeed Studio XIAO nRF52840\n"
+            f"; Eigenia TwinScan Studio — PlatformIO Config for {board_name}\n"
             "[env:xiaoble]\n"
             "platform = nordicnrf52\n"
             "board = xiaoblesense\n"
             "framework = arduino\n"
             "monitor_speed = 115200\n"
+            f"{lib_deps_block}"
         )
         usb_note = "`0x2886:0x8044` (`/dev/cu.usbmodem*` on macOS)"
     else:
         platformio_ini = (
-            "; Eigenia TwinScan Studio — PlatformIO Config for Seeed Studio XIAO MG24 Sense\n"
+            f"; Eigenia TwinScan Studio — PlatformIO Config for {board_name}\n"
             "[env:seeed_xiao_mg24_sense]\n"
             "platform = https://github.com/Seeed-Studio/platform-siliconlabs.git\n"
             "board = seeed_xiao_mg24_sense\n"
             "framework = arduino\n"
             "monitor_speed = 115200\n"
+            f"{lib_deps_block}"
         )
         usb_note = "`0x2886:0x0062` (`/dev/cu.usbmodem*` on macOS)"
 
+    wiring_md = build_wiring_and_bringup_md(project)
     instructions = (
         f"# Flashing {raw_name} to {board_name}\n\n"
         f"- **USB VID/PID:** {usb_note}\n"
-        "- **Option 1 (Arduino IDE):** Open `{slug}/{slug}.ino`, select **{board_name}**, pick the USB serial port, and click Upload.\n"
-        "- **Option 2 (PlatformIO CLI):** Run `pio run -t upload` in this extracted folder.\n"
-        "- **Option 3 (TwinScan macOS Live Bridge):** Run `.venv/bin/python -m src.bridge.mac_xiao_bridge` to stream USB serial & IMU telemetry into `/microbit`.\n"
-    ).format(slug=slug, board_name=board_name)
+        "- **Step 0 (Cold Test):** Complete every multimeter check in `WIRING_AND_BRINGUP.md` BEFORE connecting power.\n"
+        f"- **Option 1 (PlatformIO CLI — Recommended):** Run `pio run -t upload && pio device monitor -b 115200` in this extracted folder.\n"
+        f"- **Option 2 (Arduino IDE):** Open `{slug}/{slug}.ino`, install the libraries listed in `platformio.ini`, select **{board_name}**, pick the USB serial port, and click Upload.\n"
+        "- **Option 3 (TwinScan WebSerial / Field-Test Capture):** Connect at `115200` baud and submit captured JSON telemetry lines to Field-Test Studio.\n"
+    )
 
     zbuf = io.BytesIO()
     with zipfile.ZipFile(zbuf, "w", compression=zipfile.ZIP_DEFLATED) as zf:
         zf.writestr("platformio.ini", platformio_ini)
         zf.writestr("src/main.cpp", code)
         zf.writestr(f"{slug}/{slug}.ino", code)
+        zf.writestr("WIRING_AND_BRINGUP.md", wiring_md)
         zf.writestr("FLASH_INSTRUCTIONS.md", instructions)
     return zbuf.getvalue(), f"{slug}_{bid}_firmware.zip"

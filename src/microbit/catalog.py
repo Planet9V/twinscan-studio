@@ -15,7 +15,7 @@ import sys
 import threading
 import uuid
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Sequence
+from typing import Any, Dict, List, Optional, Sequence, Tuple
 
 MICROBIT_V2_PINS: List[Dict[str, Any]] = [
     {"id": "P0", "label": "P0 (Ring 0)", "pad_type": "ring", "x_mm": -17.5, "capabilities": ["Digital I/O", "Analog ADC (10-bit)", "PWM", "Audio Out", "Touch"], "voltage": "3.3V", "max_ma": 5, "notes": "Primary ring pad for servos, external speaker, NeoPixels, or Hiwonder Touch."},
@@ -1372,60 +1372,639 @@ def validate_project_wiring(
     }
 
 
+def _detect_xiao_capabilities(
+    attachments: Sequence[Dict[str, Any]],
+    board_id: str,
+    project_name: str = "",
+    device_link_protocol: Optional[Dict[str, Any]] = None,
+) -> Dict[str, Any]:
+    """Detect attached hardware peripherals and wireless link role for XIAO codegen."""
+    att_entries: List[Tuple[str, str, str, str, str]] = []
+    for att in attachments:
+        aid = str(att.get("accessory_id") or "").lower()
+        spec = ACCESSORY_BY_ID.get(str(att.get("accessory_id") or "")) or {}
+        label = str(att.get("label") or spec.get("name") or aid).lower()
+        proto = str(spec.get("protocol") or "").lower()
+        pin = str(att.get("pin") or spec.get("default_pin") or "D0").upper()
+        sec = str(att.get("secondary_pin") or spec.get("secondary_pin") or "").upper()
+        att_entries.append((aid, label, proto, pin, sec))
+
+    blob = " ".join(f"{aid} {lbl} {proto}" for aid, lbl, proto, _, _ in att_entries)
+    name_l = str(project_name or "").lower()
+
+    has_i2s_amp = any(
+        "ns4168" in aid or "max98357" in aid or "ns4168" in lbl or "max98357" in lbl or "i2s" in proto
+        for aid, lbl, proto, _, _ in att_entries
+    )
+    has_dfplayer_pro = any(
+        "dfplayer_pro" in aid or "dfplayer pro" in lbl or "df1201" in lbl or "dfr0768" in lbl
+        for aid, lbl, _, _, _ in att_entries
+    )
+    has_dfplayer_mini = (not has_dfplayer_pro) and any(
+        "dfplayer" in aid or "dfplayer" in lbl
+        for aid, lbl, _, _, _ in att_entries
+    )
+    has_uart_voice = (not has_dfplayer_pro and not has_dfplayer_mini) and any(
+        "wt588" in aid or "wt588" in lbl or ("uart" in proto and "voice" in lbl)
+        for aid, lbl, proto, _, _ in att_entries
+    )
+    has_ext_lsm6ds3 = any("lsm6ds3" in aid or "lsm6ds3" in lbl for aid, lbl, _, _, _ in att_entries)
+    has_mpu6050 = any("mpu6050" in aid or "mpu-6050" in lbl or "mpu6050" in lbl for aid, lbl, _, _, _ in att_entries)
+    has_onboard_imu = board_id in {"xiao_nrf52840", "xiao_mg24_sense"}
+    has_fsr = any(
+        "fsr408" in aid or "fsr_408" in aid or "fsr" in lbl or "resistor_10k_fsr" in aid
+        for aid, lbl, _, _, _ in att_entries
+    )
+    has_cr2032 = any("cr2032" in aid or "cr2032" in lbl or "coin" in lbl for aid, lbl, _, _, _ in att_entries)
+    has_button = any("button" in aid or "button" in lbl or "tact" in lbl for aid, lbl, _, _, _ in att_entries)
+    has_speaker = any("spk" in aid or "speaker" in lbl for aid, lbl, _, _, _ in att_entries)
+
+    # Resolve wireless role from device_link_protocol if present, else infer cleanly
+    ble_role = "none"
+    trigger_rssi = -68
+    rearm_rssi = -82
+    cooldown_s = 30.0
+    mfg_id_hex = "0xFFFF"
+    byte_length = 10
+    if isinstance(device_link_protocol, dict):
+        tr = device_link_protocol.get("trigger_rules") or {}
+        if tr.get("trigger_rssi_dbm") is not None:
+            trigger_rssi = int(tr["trigger_rssi_dbm"])
+        if tr.get("rearm_rssi_dbm") is not None:
+            rearm_rssi = int(tr["rearm_rssi_dbm"])
+        if tr.get("cooldown_s") is not None:
+            cooldown_s = float(tr["cooldown_s"])
+        ps = device_link_protocol.get("payload_schema") or {}
+        if ps.get("manufacturer_id"):
+            mfg_id_hex = str(ps["manufacturer_id"])
+        if ps.get("byte_length"):
+            byte_length = int(ps["byte_length"])
+        roles = list(device_link_protocol.get("roles") or [])
+        matched_role = None
+        for r in roles:
+            if not isinstance(r, dict):
+                continue
+            r_board = str(r.get("board_id") or "")
+            r_label = str(r.get("label") or "").lower()
+            r_uid = str(r.get("unit_id") or "").lower()
+            if (r_label and r_label in name_l) or (r_uid and r_uid in name_l.replace(" ", "_")):
+                matched_role = str(r.get("role") or "")
+                break
+            if r_board and r_board == board_id and len(roles) >= 2:
+                matched_role = str(r.get("role") or "")
+        if matched_role in {"central", "observer", "gateway"}:
+            ble_role = "central"
+        elif matched_role in {"peripheral", "broadcaster"}:
+            ble_role = "peripheral"
+        elif len(roles) >= 2:
+            ble_role = "peripheral" if board_id == "xiao_nrf52840" else "central"
+
+    if ble_role == "none":
+        if "puck" in name_l:
+            ble_role = "standalone"
+        elif board_id == "xiao_nrf52840" and (has_cr2032 or has_dfplayer_pro or has_uart_voice or "tag" in name_l or "unit b" in name_l):
+            ble_role = "peripheral"
+        elif board_id in {"xiao_esp32s3", "xiao_esp32s3_sense"} and (has_i2s_amp or has_fsr or "unit a" in name_l or "carry-on" in name_l):
+            ble_role = "central"
+        elif has_dfplayer_pro and (has_ext_lsm6ds3 or has_mpu6050):
+            ble_role = "standalone"
+
+    is_puck_classifier = (
+        "puck" in name_l
+        or (ble_role == "standalone" and (has_dfplayer_pro or has_dfplayer_mini) and (has_ext_lsm6ds3 or has_mpu6050 or has_onboard_imu))
+    )
+
+    return {
+        "has_i2s_amp": has_i2s_amp,
+        "has_dfplayer_pro": has_dfplayer_pro,
+        "has_dfplayer_mini": has_dfplayer_mini,
+        "has_uart_voice": has_uart_voice,
+        "has_ext_lsm6ds3": has_ext_lsm6ds3,
+        "has_mpu6050": has_mpu6050,
+        "has_onboard_imu": has_onboard_imu,
+        "has_lsm6ds3": has_ext_lsm6ds3 or has_onboard_imu,
+        "has_fsr": has_fsr,
+        "has_cr2032": has_cr2032,
+        "has_button": has_button,
+        "has_speaker": has_speaker,
+        "ble_role": ble_role,
+        "is_puck_classifier": is_puck_classifier,
+        "trigger_rssi_dbm": trigger_rssi,
+        "rearm_rssi_dbm": rearm_rssi,
+        "cooldown_s": cooldown_s,
+        "mfg_id_hex": mfg_id_hex,
+        "byte_length": byte_length,
+        "blob": blob,
+    }
+
+
 def _generate_xiao_mg24_arduino(
     attachments: Sequence[Dict[str, Any]],
     project_name: str = "XIAO Prototype",
     board_id: str = "xiao_mg24_sense",
+    *,
+    sim_rules: Optional[Sequence[Dict[str, Any]]] = None,
+    device_link_protocol: Optional[Dict[str, Any]] = None,
 ) -> str:
-    """Generate Arduino C++ (.ino) firmware tailored to Seeed Studio XIAO family boards."""
+    """Generate compile-ready, hardware-accurate C++ firmware for Seeed Studio XIAO boards.
+
+    Dynamically emits drivers for I2S Class-D audio (NS4168/MAX98357A on VBAT),
+    DFPlayer Pro (``DFRobot_DF1201S`` UART D6/D7), LSM6DS3 6-axis IMU (I2C 0x6A
+    or onboard Sense IMU), FSR408 analog grip divider (ADC1 D0), NimBLE Central
+    ``0xFF`` manufacturer-data parser (ESP32-S3), ArduinoBLE Peripheral ``0xFF``
+    advertiser (nRF52840), and the 10-gag motion classifier.
+
+    Args:
+        attachments: Sequence of attached module dicts.
+        project_name: Human-readable project name.
+        board_id: Target XIAO / ESP32 board identifier.
+        sim_rules: Optional list of trigger-reaction rules from the project.
+        device_link_protocol: Optional sanitized ``device_link_protocol`` dict.
+
+    Returns:
+        Complete Arduino/PlatformIO C++ source code string.
+    """
     board_label = (BOARD_PROFILES.get(board_id) or {}).get("name") or "Seeed Studio XIAO"
-    lines = [
-        f"// {board_label} Prototype: {project_name}",
-        "// USB Serial Monitor: 115200 baud (JSON telemetry + attached sensor drivers)",
-        "#include <Arduino.h>",
-        "#include <Wire.h>",
-        "",
+    caps = _detect_xiao_capabilities(
+        attachments,
+        board_id,
+        project_name=project_name,
+        device_link_protocol=device_link_protocol,
+    )
+    safe_proj = str(project_name or "XIAO Prototype").replace('"', "").replace("\n", " ")
+    is_esp32s3 = board_id in {"xiao_esp32s3", "xiao_esp32s3_sense"}
+    is_nrf52 = board_id == "xiao_nrf52840"
+    rules_list = list(sim_rules or [])
+
+    mfg_int = 0xFFFF
+    try:
+        mfg_int = int(str(caps["mfg_id_hex"]), 0) & 0xFFFF
+    except ValueError:
+        mfg_int = 0xFFFF
+    mfg_lo = mfg_int & 0xFF
+    mfg_hi = (mfg_int >> 8) & 0xFF
+
+    lines: List[str] = [
+        f"// ============================================================================",
+        f"// {board_label} — {safe_proj}",
+        f"// Generated by Eigenia TwinScan Studio | Board: {board_id}",
+        "// USB Serial Telemetry: 115200 baud (JSON lines compatible with field_test.py)",
     ]
+    if caps["has_i2s_amp"]:
+        lines.append("// POWER RULE: Wire NS4168 / MAX98357A VCC to VBAT (3.7V Li-Po / 5V), NEVER 3V3 LDO!")
+    if caps["has_cr2032"]:
+        lines.append("// CRITICAL SAFETY: Stock 2xCR2032 holder is 6V series -> REWIRE TO 3.0V PARALLEL before connecting XIAO! Add UL 4200A M2 screw.")
     for idx, att in enumerate(attachments):
         pin = str(att.get("pin") or "D0").upper()
-        lines.append(f"// Attachment #{idx + 1}: {att.get('label') or att.get('accessory_id')} on {pin}")
+        sec = f" / {str(att['secondary_pin']).upper()}" if att.get("secondary_pin") else ""
+        lines.append(f"// Attachment #{idx + 1}: {att.get('label') or att.get('accessory_id')} -> {pin}{sec}")
+    lines.append("// ============================================================================")
+    lines.append("")
+    lines.append("#include <Arduino.h>")
+    lines.append("#include <Wire.h>")
+    lines.append("#include <math.h>")
+
+    if caps["has_lsm6ds3"]:
+        lines.append("#include <LSM6DS3.h>")
+    if caps["has_dfplayer_pro"]:
+        lines.append("#include <DFRobot_DF1201S.h>")
+    if caps["has_i2s_amp"] and is_esp32s3:
+        lines.append("#include <driver/i2s.h>")
+    if caps["ble_role"] == "central" and is_esp32s3:
+        lines.append("#include <NimBLEDevice.h>")
+    elif caps["ble_role"] == "peripheral" and is_nrf52:
+        lines.append("#include <ArduinoBLE.h>")
+
+    lines.append("")
+    lines.append("// --- Hardware Pin Definitions ---")
+    if caps["has_fsr"]:
+        lines.append("#define FSR_HANDLE_PIN      D0   // ADC1 only on ESP32-S3 (ADC2 conflicts with BLE)")
+        lines.append("static const int FSR_GRIP_THRESHOLD = 1450;")
+    elif caps["has_button"] or caps["is_puck_classifier"]:
+        lines.append("#define BTN_MODE_PIN        D0   // Single tactile On/Off/Volume button (INPUT_PULLUP)")
+    if caps["has_i2s_amp"]:
+        lines.append("#define I2S_BCLK_PIN        D1   // NS4168 / MAX98357A BCLK")
+        lines.append("#define I2S_LRC_PIN         D2   // NS4168 / MAX98357A LRCK / WS")
+        lines.append("#define I2S_DIN_PIN         D3   // NS4168 / MAX98357A DIN (VCC -> VBAT!)")
+    if caps["has_dfplayer_pro"] or caps["has_dfplayer_mini"] or caps["has_uart_voice"]:
+        lines.append("#define AUDIO_UART_TX_PIN   D6   // Connect via 1kOhm series resistor to module RX")
+        lines.append("#define AUDIO_UART_RX_PIN   D7   // Connect to module TX")
+
+    lines.append("")
+    lines.append("// --- Device Link Protocol Constants (0xFF Manufacturer Specific Data) ---")
+    lines.append(f"static const uint8_t  BLE_AD_TYPE_MFG       = 0xFF;")
+    lines.append(f"static const uint16_t BLE_MFG_COMPANY_ID    = 0x{mfg_int:04X};")
+    lines.append(f"static const int      TRIGGER_RSSI_DBM      = {caps['trigger_rssi_dbm']};")
+    lines.append(f"static const int      REARM_RSSI_DBM        = {caps['rearm_rssi_dbm']};")
+    lines.append(f"static const uint32_t LINK_COOLDOWN_MS      = {int(caps['cooldown_s'] * 1000)}UL;")
+    lines.append(f"static const size_t   LINK_FRAME_BYTES      = {max(10, int(caps['byte_length']))};")
+    lines.append(f"static const size_t   SIM_RULE_COUNT        = {len(rules_list)};")
+
+    lines.append("")
+    lines.append("static uint8_t crc8Maxim(const uint8_t* data, size_t len) {")
+    lines.append("  uint8_t crc = 0x00;")
+    lines.append("  for (size_t i = 0; i < len; ++i) {")
+    lines.append("    crc ^= data[i];")
+    lines.append("    for (uint8_t b = 0; b < 8; ++b) {")
+    lines.append("      crc = (crc & 0x80) ? (uint8_t)((crc << 1) ^ 0x07) : (uint8_t)(crc << 1);")
+    lines.append("    }")
+    lines.append("  }")
+    lines.append("  return crc;")
+    lines.append("}")
+    lines.append("")
+
+    if caps["has_lsm6ds3"]:
+        lines.append("LSM6DS3 imu(I2C_MODE, 0x6A);")
+        lines.append("static bool imuReady = false;")
+    if caps["has_dfplayer_pro"]:
+        lines.append("DFRobot_DF1201S dfPlayer;")
+        lines.append("static bool dfPlayerReady = false;")
+        lines.append("static uint8_t currentVolume = 22;")
+
+    if caps["has_i2s_amp"] and is_esp32s3:
+        lines.extend(
+            [
+                "",
+                "static void initI2SAudio() {",
+                "  i2s_config_t cfg = {};",
+                "  cfg.mode = (i2s_mode_t)(I2S_MODE_MASTER | I2S_MODE_TX);",
+                "  cfg.sample_rate = 16000;",
+                "  cfg.bits_per_sample = I2S_BITS_PER_SAMPLE_16BIT;",
+                "  cfg.channel_format = I2S_CHANNEL_FMT_ONLY_LEFT;",
+                "  cfg.communication_format = I2S_COMM_FORMAT_STAND_I2S;",
+                "  cfg.intr_alloc_flags = 0;",
+                "  cfg.dma_buf_count = 6;",
+                "  cfg.dma_buf_len = 128;",
+                "  i2s_pin_config_t pins = {};",
+                "  pins.bck_io_num = I2S_BCLK_PIN;",
+                "  pins.ws_io_num = I2S_LRC_PIN;",
+                "  pins.data_out_num = I2S_DIN_PIN;",
+                "  pins.data_in_num = I2S_PIN_NO_CHANGE;",
+                "  i2s_driver_install(I2S_NUM_0, &cfg, 0, nullptr);",
+                "  i2s_set_pin(I2S_NUM_0, &pins);",
+                "}",
+                "",
+                "static void playI2SToneCue(uint16_t freqHz, uint16_t durationMs) {",
+                "  const int sampleRate = 16000;",
+                "  const int totalSamples = (sampleRate * durationMs) / 1000;",
+                "  int16_t buf[128];",
+                "  int produced = 0;",
+                "  while (produced < totalSamples) {",
+                "    int chunk = min(128, totalSamples - produced);",
+                "    for (int i = 0; i < chunk; ++i) {",
+                "      float phase = 2.0f * PI * (float)freqHz * (float)(produced + i) / (float)sampleRate;",
+                "      buf[i] = (int16_t)(sinf(phase) * 9000.0f);",
+                "    }",
+                "    size_t written = 0;",
+                "    i2s_write(I2S_NUM_0, buf, chunk * sizeof(int16_t), &written, portMAX_DELAY);",
+                "    produced += chunk;",
+                "  }",
+                "}",
+            ]
+        )
+
+    if caps["has_dfplayer_pro"]:
+        lines.extend(
+            [
+                "",
+                "static void playDfProTrack(uint8_t trackNum, const char* label) {",
+                "  if (dfPlayerReady) {",
+                "    dfPlayer.playFileNum(trackNum);",
+                "  }",
+                '  Serial.print("{\\"ts_ms\\":");',
+                "  Serial.print(millis());",
+                f'  Serial.print(",\\"board\\":\\"{board_id}\\",\\"event\\":\\"audio_track\\",\\"track\\":");',
+                "  Serial.print(trackNum);",
+                '  Serial.print(",\\"label\\":\\"");',
+                "  Serial.print(label);",
+                '  Serial.println("\\"}");',
+                "}",
+            ]
+        )
+
+    if caps["ble_role"] == "central" and is_esp32s3:
+        lines.extend(
+            [
+                "",
+                "static bool peerProximityArmed = true;",
+                "static uint32_t lastLinkTriggerMs = 0;",
+                "",
+                "class PeerAdvCallbacks : public NimBLEAdvertisedDeviceCallbacks {",
+                "  void onResult(NimBLEAdvertisedDevice* dev) override {",
+                "    if (!dev->haveManufacturerData()) return;",
+                "    std::string mfg = dev->getManufacturerData(); // AD Type 0xFF payload",
+                "    if (mfg.size() < LINK_FRAME_BYTES) return;",
+                "    const uint8_t* raw = reinterpret_cast<const uint8_t*>(mfg.data());",
+                "    uint16_t companyId = (uint16_t)raw[0] | ((uint16_t)raw[1] << 8);",
+                "    if (companyId != BLE_MFG_COMPANY_ID) return;",
+                "    uint8_t expectedCrc = crc8Maxim(raw, 9);",
+                "    bool crcOk = (expectedCrc == raw[9]);",
+                "    uint16_t eventMask = (uint16_t)raw[4] | ((uint16_t)raw[5] << 8);",
+                "    uint16_t peerMv = (uint16_t)raw[6] | ((uint16_t)raw[7] << 8);",
+                "    int rssi = dev->getRSSI();",
+                "    uint32_t now = millis();",
+                "    if (!peerProximityArmed && rssi <= REARM_RSSI_DBM) {",
+                "      peerProximityArmed = true;",
+                "    }",
+                "    bool triggered = false;",
+                "    if (crcOk && peerProximityArmed && rssi >= TRIGGER_RSSI_DBM && (now - lastLinkTriggerMs >= LINK_COOLDOWN_MS || lastLinkTriggerMs == 0)) {",
+                "      peerProximityArmed = false;",
+                "      lastLinkTriggerMs = now;",
+                "      triggered = true;",
+                "    }",
+                '    Serial.print("{\\"ts_ms\\":");',
+                "    Serial.print(now);",
+                f'    Serial.print(",\\"unit_id\\":\\"unit_a\\",\\"event\\":\\"");',
+                '    Serial.print(triggered ? "proximity_match" : "ble_adv_rx");',
+                '    Serial.print("\\",\\"rssi_dbm\\":");',
+                "    Serial.print(rssi);",
+                '    Serial.print(",\\"vbat_v\\":");',
+                "    Serial.print((float)peerMv / 1000.0f, 3);",
+                '    Serial.print(",\\"event_mask\\":");',
+                "    Serial.print(eventMask);",
+                '    Serial.print(",\\"crc_ok\\":");',
+                '    Serial.print(crcOk ? "true" : "false");',
+                '    Serial.print(",\\"payload_hex\\":\\"");',
+                "    for (size_t i = 0; i < 10; ++i) {",
+                '      if (raw[i] < 0x10) Serial.print("0");',
+                "      Serial.print(raw[i], HEX);",
+                "    }",
+                '    Serial.println("\\"}");',
+                "    if (triggered) {",
+                "      playI2SToneCue(880, 180);" if caps["has_i2s_amp"] else "      // Trigger linked unit cue",
+                "    }",
+                "  }",
+                "};",
+            ]
+        )
+    elif caps["ble_role"] == "peripheral" and is_nrf52:
+        lines.extend(
+            [
+                "",
+                "static uint16_t activeEventMask = 0x0000;",
+                "static uint8_t advSeqNum = 0;",
+                "static uint8_t mfgFrame[10] = {",
+                f"  0x{mfg_lo:02X}, 0x{mfg_hi:02X}, 0x01, 0x02, 0x00, 0x00, 0xB8, 0x0B, 0x00, 0x00",
+                "};",
+                "",
+                "static void updateBleManufacturerAdv(uint16_t eventMask, uint16_t batteryMv) {",
+                f"  mfgFrame[0] = 0x{mfg_lo:02X};",
+                f"  mfgFrame[1] = 0x{mfg_hi:02X};",
+                "  mfgFrame[2] = 0x01; // protocol_ver",
+                "  mfgFrame[3] = 0x02; // peripheral role flags",
+                "  mfgFrame[4] = (uint8_t)(eventMask & 0xFF);",
+                "  mfgFrame[5] = (uint8_t)((eventMask >> 8) & 0xFF);",
+                "  mfgFrame[6] = (uint8_t)(batteryMv & 0xFF);",
+                "  mfgFrame[7] = (uint8_t)((batteryMv >> 8) & 0xFF);",
+                "  mfgFrame[8] = advSeqNum++;",
+                "  mfgFrame[9] = crc8Maxim(mfgFrame, 9);",
+                "  BLE.stopAdvertise();",
+                "  BLE.setManufacturerData(mfgFrame, sizeof(mfgFrame)); // AD Type 0xFF",
+                "  BLE.advertise();",
+                '  Serial.print("{\\"ts_ms\\":");',
+                "  Serial.print(millis());",
+                '  Serial.print(",\\"unit_id\\":\\"unit_b\\",\\"event\\":\\"ble_adv_tx\\",\\"vbat_v\\":");',
+                "  Serial.print((float)batteryMv / 1000.0f, 3);",
+                '  Serial.print(",\\"event_mask\\":");',
+                "  Serial.print(eventMask);",
+                '  Serial.print(",\\"crc_ok\\":true,\\"payload_hex\\":\\"");',
+                "  for (size_t i = 0; i < sizeof(mfgFrame); ++i) {",
+                '    if (mfgFrame[i] < 0x10) Serial.print("0");',
+                "    Serial.print(mfgFrame[i], HEX);",
+                "  }",
+                '  Serial.println("\\"}");',
+                "}",
+            ]
+        )
+
+    if caps["is_puck_classifier"]:
+        lines.extend(
+            [
+                "",
+                "// --- All 10 Ranked Gags Motion Classifier (Weekend Puck PoC) ---",
+                "static const char* GAG_NAMES[10] = {",
+                '  "01_drop_impact",',
+                '  "02_checkin_scale_lift",',
+                '  "03_handle_lift_tilt",',
+                '  "04_carousel_spin",',
+                '  "05_tarmac_rumble",',
+                '  "06_inverted_90deg",',
+                '  "07_freefall_scream",',
+                '  "08_cargo_hold_still",',
+                '  "09_overhead_bin_shake",',
+                '  "10_scanner_double_tap"',
+                "};",
+                "static uint32_t freefallStartMs = 0;",
+                "static uint32_t lastMotionMs = 0;",
+                "static uint32_t lastGagMs = 0;",
+                "static uint8_t shakeBursts = 0;",
+                "static float prevGMag = 1.0f;",
+                "",
+                "static uint8_t classifyTenRankedGags(float ax, float ay, float az, float gz, uint32_t now) {",
+                "  float gMag = sqrtf(ax * ax + ay * ay + az * az);",
+                "  float deltaG = fabsf(gMag - prevGMag);",
+                "  prevGMag = gMag;",
+                "  if (gMag < 0.35f) {",
+                "    if (freefallStartMs == 0) freefallStartMs = now;",
+                "    if (now - freefallStartMs >= 300) { freefallStartMs = 0; return 7; } // 07 Free-fall >0.3s",
+                "  } else {",
+                "    freefallStartMs = 0;",
+                "  }",
+                "  if (gMag > 3.8f) { lastMotionMs = now; return 1; }                         // 01 Drop / Impact",
+                "  if (fabsf(gz) > 95.0f) { lastMotionMs = now; return 4; }                   // 04 Carousel Spin",
+                "  if (az < -0.55f) { lastMotionMs = now; return 6; }                         // 06 Inverted >90deg",
+                "  if (deltaG > 0.75f) {",
+                "    lastMotionMs = now;",
+                "    shakeBursts++;",
+                "    if (shakeBursts >= 3) { shakeBursts = 0; return 9; }                   // 09 Overhead Bin Shake",
+                "    return 2;                                                              // 02 Check-In Scale Lift",
+                "  }",
+                "  if (ax < -0.70f || ax > 0.70f) { lastMotionMs = now; return 3; }           // 03 Handle Lift Tilt",
+                "  if (deltaG > 0.25f && deltaG <= 0.75f) { lastMotionMs = now; return 5; }   // 05 Tarmac Rumble",
+                "  if (now - lastMotionMs > 30000UL) { lastMotionMs = now; return 8; }        // 08 Cargo Hold Dark/Still",
+                "  return 0;",
+                "}",
+            ]
+        )
+
     lines.extend(
         [
             "",
             "void setup() {",
             "  Serial.begin(115200);",
-            "  delay(200);",
-            "  Wire.begin(); // D4=SDA, D5=SCL on XIAO family",
+            "  delay(250);",
+            "  Wire.begin(); // D4=SDA, D5=SCL on Seeed Studio XIAO family",
             "  pinMode(LED_BUILTIN, OUTPUT);",
-            f'  Serial.println("{{\\"event\\":\\"boot\\",\\"board\\":\\"{board_id}\\",\\"project\\":\\"' + project_name.replace('"', "") + '\\"}");',
-            "}",
-            "",
-            "void loop() {",
-            "  static unsigned long lastMs = 0;",
-            "  if (millis() - lastMs >= 250) {",
-            "    lastMs = millis();",
-            "    digitalWrite(LED_BUILTIN, !digitalRead(LED_BUILTIN));",
-            "    int sensorRaw = analogRead(D0);",
-            f'    Serial.print("{{\\"board\\":\\"{board_id}\\",\\"uptime_ms\\":");',
-            "    Serial.print(millis());",
-            '    Serial.print(",\\"a0_raw\\":");',
-            "    Serial.print(sensorRaw);",
-            '    Serial.println("}");',
-            "  }",
-            "}",
         ]
     )
-    return "\n".join(lines) + "\n"
+    if caps["has_fsr"]:
+        lines.append("  pinMode(FSR_HANDLE_PIN, INPUT); // ADC1 D0 with 10kOhm pull-down to GND")
+    elif caps["has_button"] or caps["is_puck_classifier"]:
+        lines.append("  pinMode(BTN_MODE_PIN, INPUT_PULLUP);")
+
+    if caps["has_lsm6ds3"]:
+        lines.append("  imuReady = (imu.begin() == 0);")
+    if caps["has_i2s_amp"] and is_esp32s3:
+        lines.append("  initI2SAudio();")
+    if caps["has_dfplayer_pro"]:
+        if is_esp32s3:
+            lines.append("  Serial1.begin(115200, SERIAL_8N1, AUDIO_UART_RX_PIN, AUDIO_UART_TX_PIN);")
+        else:
+            lines.append("  Serial1.begin(115200);")
+        lines.append("  dfPlayerReady = dfPlayer.begin(Serial1);")
+        lines.append("  if (dfPlayerReady) {")
+        lines.append("    dfPlayer.setVol(currentVolume);")
+        lines.append("    dfPlayer.switchFunction(dfPlayer.MUSIC);")
+        lines.append("    dfPlayer.setPlayMode(dfPlayer.SINGLE);")
+        lines.append("  }")
+    elif caps["has_dfplayer_mini"] or caps["has_uart_voice"]:
+        lines.append("  Serial1.begin(9600);")
+
+    if caps["ble_role"] == "central" and is_esp32s3:
+        lines.extend(
+            [
+                f'  NimBLEDevice::init("{safe_proj[:28]}");',
+                "  NimBLEScan* scanner = NimBLEDevice::getScan();",
+                "  scanner->setAdvertisedDeviceCallbacks(new PeerAdvCallbacks(), true);",
+                "  scanner->setActiveScan(true);",
+                "  scanner->setInterval(80);",
+                "  scanner->setWindow(45);",
+                "  scanner->start(0, nullptr, false);",
+            ]
+        )
+    elif caps["ble_role"] == "peripheral" and is_nrf52:
+        lines.extend(
+            [
+                "  if (BLE.begin()) {",
+                f'    BLE.setLocalName("{safe_proj[:24]}");',
+                "    updateBleManufacturerAdv(0x0000, 3000);",
+                "  }",
+            ]
+        )
+
+    lines.append(
+        f'  Serial.println("{{\\"event\\":\\"boot\\",\\"board\\":\\"{board_id}\\",\\"project\\":\\"{safe_proj}\\"}}");'
+    )
+    lines.append("}")
+    lines.append("")
+    lines.append("void loop() {")
+    lines.append("  uint32_t now = millis();")
+
+    if caps["ble_role"] == "peripheral" and is_nrf52:
+        lines.append("  BLE.poll();")
+
+    if caps["has_fsr"]:
+        lines.extend(
+            [
+                "  static uint32_t lastFsrMs = 0;",
+                "  int fsrRaw = analogRead(FSR_HANDLE_PIN);",
+                "  if (fsrRaw > FSR_GRIP_THRESHOLD && now - lastFsrMs > 1800) {",
+                "    lastFsrMs = now;",
+                '    Serial.print("{\\"ts_ms\\":"); Serial.print(now);',
+                '    Serial.print(",\\"unit_id\\":\\"unit_a\\",\\"event\\":\\"handle_grip\\",\\"fsr_raw\\":");',
+                '    Serial.print(fsrRaw); Serial.println("}");',
+                "    playI2SToneCue(660, 140);" if (caps["has_i2s_amp"] and is_esp32s3) else "    digitalWrite(LED_BUILTIN, LOW);",
+                "  }",
+            ]
+        )
+
+    if caps["is_puck_classifier"]:
+        lines.extend(
+            [
+                "  static uint32_t lastBtnMs = 0;",
+                "  if (digitalRead(BTN_MODE_PIN) == LOW && now - lastBtnMs > 320) {",
+                "    lastBtnMs = now;",
+                "    currentVolume = (currentVolume >= 28) ? 10 : (currentVolume + 6);" if caps["has_dfplayer_pro"] else "    // Toggle volume",
+                "    if (dfPlayerReady) dfPlayer.setVol(currentVolume);" if caps["has_dfplayer_pro"] else "",
+                '    playDfProTrack(10, GAG_NAMES[9]);' if caps["has_dfplayer_pro"] else "",
+                "  }",
+            ]
+        )
+
+    lines.extend(
+        [
+            "  static uint32_t lastPollMs = 0;",
+            "  if (now - lastPollMs >= 200) {",
+            "    lastPollMs = now;",
+            "    digitalWrite(LED_BUILTIN, !digitalRead(LED_BUILTIN));",
+        ]
+    )
+    if caps["has_lsm6ds3"]:
+        lines.extend(
+            [
+                "    float ax = imuReady ? imu.readFloatAccelX() : 0.0f;",
+                "    float ay = imuReady ? imu.readFloatAccelY() : 0.0f;",
+                "    float az = imuReady ? imu.readFloatAccelZ() : 1.0f;",
+                "    float gz = imuReady ? imu.readFloatGyroZ()  : 0.0f;",
+                "    float gMag = sqrtf(ax * ax + ay * ay + az * az);",
+            ]
+        )
+        if caps["is_puck_classifier"]:
+            lines.extend(
+                [
+                    "    uint8_t gag = classifyTenRankedGags(ax, ay, az, gz, now);",
+                    "    if (gag > 0 && now - lastGagMs >= 1600) {",
+                    "      lastGagMs = now;",
+                    "      playDfProTrack(gag, GAG_NAMES[gag - 1]);" if caps["has_dfplayer_pro"] else '      Serial.printf("{\\"ts_ms\\":%lu,\\"event\\":\\"%s\\"}\\n", (unsigned long)now, GAG_NAMES[gag - 1]);',
+                    "    }",
+                ]
+            )
+        elif caps["ble_role"] == "peripheral" and is_nrf52:
+            lines.extend(
+                [
+                    "    uint16_t newMask = activeEventMask;",
+                    "    if (gMag > 3.8f) newMask |= (1u << 0);        // b0: Drop >4G",
+                    "    if (fabsf(gz) > 95.0f) newMask |= (1u << 1);  // b1: Carousel Spin",
+                    "    if (az < -0.55f) newMask |= (1u << 3);        // b3: Inverted >90deg",
+                    "    if (newMask != activeEventMask) {",
+                    "      activeEventMask = newMask;",
+                    "      updateBleManufacturerAdv(activeEventMask, 2980);",
+                    '      playDfProTrack(1, "trauma_event");' if caps["has_dfplayer_pro"] else "",
+                    "    }",
+                ]
+            )
+        else:
+            lines.extend(
+                [
+                    '    Serial.print("{\\"ts_ms\\":"); Serial.print(now);',
+                    f'    Serial.print(",\\"board\\":\\"{board_id}\\",\\"event\\":\\"telemetry\\",\\"g_mag\\":");',
+                    "    Serial.print(gMag, 2);",
+                    '    Serial.println("}");',
+                ]
+            )
+    else:
+        lines.extend(
+            [
+                "    int sensorRaw = analogRead(D0);",
+                f'    Serial.print("{{\\"board\\":\\"{board_id}\\",\\"uptime_ms\\":");',
+                "    Serial.print(now);",
+                '    Serial.print(",\\"a0_raw\\":");',
+                "    Serial.print(sensorRaw);",
+                '    Serial.println("}");',
+            ]
+        )
+
+    lines.extend(["  }", "}"])
+    return "\n".join(ln for ln in lines if ln is not None) + "\n"
 
 
 def generate_prototype_code(
     attachments: Sequence[Dict[str, Any]],
     project_name: str = "Prototype",
     board_id: str = "microbit_v2",
+    *,
+    sim_rules: Optional[Sequence[Dict[str, Any]]] = None,
+    device_link_protocol: Optional[Dict[str, Any]] = None,
 ) -> str:
     """Auto-generate ready-to-run board-specific code for all attached accessories."""
     if board_id in XIAO_BOARD_IDS or board_id == "esp32_cam_ov2640":
-        return _generate_xiao_mg24_arduino(attachments, project_name=project_name, board_id=board_id)
+        return _generate_xiao_mg24_arduino(
+            attachments,
+            project_name=project_name,
+            board_id=board_id,
+            sim_rules=sim_rules,
+            device_link_protocol=device_link_protocol,
+        )
 
     if board_id in {"rpi5_16gb", "rpi4_8gb", "rpi_zero2w", "universal_pi"}:
         board_label = (BOARD_PROFILES.get(board_id) or {}).get("name") or "Raspberry Pi"

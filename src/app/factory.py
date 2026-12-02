@@ -9,7 +9,10 @@ import sys
 from typing import Any, AsyncIterator, Optional
 
 from fastapi import FastAPI
+from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import JSONResponse
+import networkx as nx
 
 from src.api.routes_admin import router as admin_router
 from src.api.routes_agent import router as agent_router
@@ -23,6 +26,7 @@ from src.api.routes_room_studio import router as room_studio_router
 from src.api.routes_slam import router as slam_router
 from src.api.routes_telemetry import router as telemetry_router
 from src.api.routes_microbit import router as microbit_router
+from src.api.routes_planner import router as planner_router
 from src.api.routes_shipwright import router as shipwright_router
 from src.api.routes_modules import router as modules_router
 from src.api.routes_policy import router as policy_router
@@ -298,9 +302,11 @@ def create_app(
     app.state.ai_vision_engine = ai_vision_engine
     overwatch_manager.attach_repository(runtime.repo)
     app.state.overwatch_manager = overwatch_manager
+    from src.db.shipwright_credentials import attach_credential_repository
     from src.microbit.catalog import attach_custom_components_repository
     from src.vision.remote_camera_puller import RemoteOverwatchPullerManager
 
+    attach_credential_repository(runtime.repo)
     attach_custom_components_repository(runtime.repo)
     remote_overwatch_puller = RemoteOverwatchPullerManager()
     remote_overwatch_puller.attach_repository(runtime.repo)
@@ -337,16 +343,25 @@ def create_app(
     app.include_router(telemetry_router)
     app.include_router(microbit_router)
     app.include_router(shipwright_router)
+    app.include_router(planner_router)
     app.include_router(modules_router)
     app.include_router(policy_router)
 
+    @app.exception_handler(RequestValidationError)
+    async def _validation_failed(_request: Any, exc: RequestValidationError) -> JSONResponse:
+        """Return 422 without raw offending values (which may contain NaN/Infinity)."""
+        detail = [{k: v for k, v in e.items() if k in ("type", "loc", "msg")} for e in exc.errors()]
+        return JSONResponse(status_code=422, content={"detail": detail})
+
     @app.get("/health", tags=["system"])
     async def health() -> dict[str, Any]:
-        """Return system health across PostgreSQL 18, Neo4j 5, OpenRouter, and LiDAR."""
+        """Return system health across PostgreSQL 18, Neo4j 5, OpenRouter, LiDAR, and merged Planner."""
         rt: TwinScanRuntimeState = app.state.runtime
         return {
+            "ok": True,
             "status": "ok",
             "service": "eigenia-twinscan",
+            "networkx": nx.__version__,
             "database": rt.repo.check_health(),
             "database_backend": type(rt.repo).__name__,
             "neo4j": rt.neo4j.check_health(),

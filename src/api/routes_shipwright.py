@@ -6,11 +6,13 @@ import asyncio
 import base64
 import hashlib
 import os
+import subprocess
 import sys
 from typing import Any, Dict, List, Optional, Tuple
 
-from fastapi import APIRouter, Header, HTTPException, Request
+from fastapi import APIRouter, Header, HTTPException, Query, Request, Response
 from pydantic import BaseModel, Field
+from starlette.datastructures import UploadFile as StarletteUploadFile
 
 from src.api.routes_microbit import _get_store
 from src.app.config import get_settings
@@ -25,6 +27,16 @@ from src.integrations.shipwright_envelope import (
     SCHEMA_VERSION,
     build_hardware_envelope_v2,
     sync_hardware_envelope_v2,
+)
+from src.integrations.shipwright_media import (
+    MAX_ESPEAK_RATE,
+    MAX_ESPEAK_TEXT_LEN,
+    MAX_TRANSCODE_BYTES,
+    MIN_ESPEAK_RATE,
+    PayloadTooLargeError,
+    detect_media_capabilities,
+    synthesize_espeak_wav,
+    transcode_video_bytes,
 )
 from src.microbit.bridge import build_xiao_platformio_zip
 from src.microbit.cad_kernel import check_cad_collisions, export_cad_mesh
@@ -87,16 +99,96 @@ class ShipwrightJobRequest(BaseModel):
     fmt: str = Field(default="stl", max_length=16)
 
 
+class EspeakSynthesisRequest(BaseModel):
+    """Offline ``espeak-ng`` narration request payload from Shipwright."""
+
+    text: str = Field(..., min_length=1, max_length=MAX_ESPEAK_TEXT_LEN)
+    rate: Optional[int] = Field(default=None, ge=MIN_ESPEAK_RATE, le=MAX_ESPEAK_RATE)
+    speed: Optional[float] = Field(default=None, ge=0.25, le=4.0)
+    voice: str = Field(default="en-us", min_length=1, max_length=32)
+    format: str = Field(default="wav", max_length=16)
+
+
+async def _read_transcode_input_bytes(request: Request) -> bytes:
+    """Read raw video body or multipart file upload while enforcing the 25 MiB cap."""
+    content_type = (request.headers.get("content-type") or "").split(";")[0].strip().lower()
+    raw_len = request.headers.get("content-length")
+    if raw_len is not None:
+        try:
+            declared = int(raw_len)
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail="Invalid Content-Length header.") from exc
+        limit = MAX_TRANSCODE_BYTES + (1024 * 1024 if content_type == "multipart/form-data" else 0)
+        if declared > limit:
+            raise HTTPException(
+                status_code=413,
+                detail=f"Video payload exceeds maximum size of {MAX_TRANSCODE_BYTES} bytes (25 MiB).",
+            )
+
+    if content_type == "multipart/form-data":
+        form = await request.form()
+        try:
+            upload: Optional[StarletteUploadFile] = None
+            candidate = form.get("file")
+            if isinstance(candidate, StarletteUploadFile):
+                upload = candidate
+            else:
+                for value in form.values():
+                    if isinstance(value, StarletteUploadFile):
+                        upload = value
+                        break
+            if upload is None:
+                raise HTTPException(status_code=400, detail="Multipart request must include a video file field.")
+
+            chunks: List[bytes] = []
+            total = 0
+            while True:
+                chunk = await upload.read(65536)
+                if not chunk:
+                    break
+                total += len(chunk)
+                if total > MAX_TRANSCODE_BYTES:
+                    raise HTTPException(
+                        status_code=413,
+                        detail=f"Uploaded video exceeds maximum size of {MAX_TRANSCODE_BYTES} bytes (25 MiB).",
+                    )
+                chunks.append(chunk)
+            return b"".join(chunks)
+        finally:
+            await form.close()
+
+    chunks = []
+    total = 0
+    async for chunk in request.stream():
+        if not chunk:
+            continue
+        total += len(chunk)
+        if total > MAX_TRANSCODE_BYTES:
+            raise HTTPException(
+                status_code=413,
+                detail=f"Video payload exceeds maximum size of {MAX_TRANSCODE_BYTES} bytes (25 MiB).",
+            )
+        chunks.append(chunk)
+    return b"".join(chunks)
+
+
 @router.get("/health")
 async def shipwright_bridge_health(request: Request) -> Dict[str, Any]:
     """Report Shipwright integration bridge capabilities and Railway IPv6 readiness."""
     repo = _get_repo(request)
+    media_caps = detect_media_capabilities()
+    health_jobs = set(_SUPPORTED_JOBS)
+    if media_caps["espeak"]:
+        health_jobs.add("espeak")
+    if media_caps["transcode"]:
+        health_jobs.add("transcode")
     return {
         "ok": True,
         "service": "twinscan-shipwright-bridge",
         "schema_version": SCHEMA_VERSION,
         "auth_required": bool(get_shipwright_shared_secret(repo=repo)),
-        "supported_jobs": sorted(_SUPPORTED_JOBS),
+        "supported_jobs": sorted(health_jobs),
+        "media": media_caps,
         "railway_host_env": os.environ.get("HOST", "0.0.0.0"),
         "railway_port_env": os.environ.get("PORT", "8000"),
     }
@@ -321,3 +413,78 @@ async def run_shipwright_engineering_job(
             out["webhook"] = {"ok": False, "error": str(exc)}
 
     return out
+
+
+@router.post("/media/espeak")
+async def synthesize_shipwright_espeak(
+    request: Request,
+    payload: EspeakSynthesisRequest,
+    authorization: Optional[str] = Header(default=None),
+) -> Response:
+    """Synthesize Tier 2 offline voice narration via ``espeak-ng`` and return ``audio/wav``."""
+    _authorize(request, authorization)
+    if payload.format.strip().lower() != "wav":
+        raise HTTPException(status_code=400, detail="Only format='wav' is supported for espeak-ng synthesis.")
+
+    try:
+        wav_bytes = await asyncio.to_thread(
+            synthesize_espeak_wav,
+            payload.text,
+            rate=payload.rate,
+            speed=payload.speed,
+            voice=payload.voice,
+        )
+    except PayloadTooLargeError as exc:
+        raise HTTPException(status_code=413, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except FileNotFoundError as exc:
+        raise HTTPException(status_code=501, detail=str(exc)) from exc
+    except subprocess.TimeoutExpired as exc:
+        raise HTTPException(status_code=504, detail="espeak-ng synthesis timed out.") from exc
+    except RuntimeError as exc:
+        raise HTTPException(status_code=502, detail=str(exc)) from exc
+
+    return Response(
+        content=wav_bytes,
+        media_type="audio/wav",
+        headers={"Cache-Control": "no-store"},
+    )
+
+
+@router.post("/media/transcode")
+async def transcode_shipwright_media(
+    request: Request,
+    source_format: str = Query(default="webm", alias="from", max_length=16),
+    target_format: str = Query(default="mp4", alias="to", max_length=16),
+    authorization: Optional[str] = Header(default=None),
+) -> Response:
+    """Transcode a ``<= 25 MiB`` WebM video (raw body or multipart upload) into MP4 via ``ffmpeg``."""
+    _authorize(request, authorization)
+    raw_bytes = await _read_transcode_input_bytes(request)
+    if not raw_bytes:
+        raise HTTPException(status_code=400, detail="Video payload is empty.")
+
+    try:
+        mp4_bytes = await asyncio.to_thread(
+            transcode_video_bytes,
+            raw_bytes,
+            source_format=source_format,
+            target_format=target_format,
+        )
+    except PayloadTooLargeError as exc:
+        raise HTTPException(status_code=413, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except FileNotFoundError as exc:
+        raise HTTPException(status_code=501, detail=str(exc)) from exc
+    except subprocess.TimeoutExpired as exc:
+        raise HTTPException(status_code=504, detail="ffmpeg video transcode timed out.") from exc
+    except RuntimeError as exc:
+        raise HTTPException(status_code=502, detail=str(exc)) from exc
+
+    return Response(
+        content=mp4_bytes,
+        media_type="video/mp4",
+        headers={"Cache-Control": "no-store"},
+    )

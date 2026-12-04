@@ -42,6 +42,7 @@ from src.microbit.bridge import build_xiao_platformio_zip
 from src.microbit.cad_kernel import check_cad_collisions, export_cad_mesh
 from src.microbit.catalog import validate_project_wiring
 from src.microbit.pcb_exporter import export_gerbers_zip
+from src.microbit.showcase_pro_duo import ensure_pro_duo_showcase_for_workspace
 from src.microbit.web_research import run_hardware_web_research
 
 router = APIRouter(prefix="/api/integrations/shipwright", tags=["shipwright"])
@@ -192,6 +193,22 @@ async def shipwright_bridge_health(request: Request) -> Dict[str, Any]:
         "railway_host_env": os.environ.get("HOST", "0.0.0.0"),
         "railway_port_env": os.environ.get("PORT", "8000"),
     }
+
+
+@router.post("/showcase/ensure")
+async def ensure_shipwright_pro_duo_showcase(
+    request: Request,
+    authorization: Optional[str] = Header(default=None),
+) -> Dict[str, Any]:
+    """Idempotently provision Unit A + Unit B Pro Duo showcase projects for the verified workspace."""
+    workspace_id, _claims = _authorize(request, authorization)
+    store = _get_store(request)
+    cad_store = getattr(request.app.state, "cad_file_store", None)
+    return ensure_pro_duo_showcase_for_workspace(
+        store,
+        workspace_id or "default",
+        cad_store=cad_store,
+    )
 
 
 @router.get("/projects/{project_id}/envelope")

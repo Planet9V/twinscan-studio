@@ -43,6 +43,11 @@ from src.data.knowledge_pipeline import (
     PostgresKnowledgeStore,
 )
 from src.db.audit_store import AuditStoreProtocol, InMemoryAuditStore, PostgresAuditStore
+from src.db.cad_file_store import (
+    CadFileStoreProtocol,
+    InMemoryCadFileStore,
+    PostgresCadFileStore,
+)
 from src.db.repository import TwinRepositoryProtocol
 from src.db.robot_ai_store import (
     InMemoryRobotAiStore,
@@ -117,6 +122,20 @@ def _init_knowledge_store(settings: Settings) -> KnowledgePipelineProtocol:
     mem_kn = InMemoryKnowledgeStore()
     mem_kn.initialize()
     return mem_kn
+
+
+def _init_cad_file_store(settings: Settings) -> CadFileStoreProtocol:
+    """Initialize PostgresCadFileStore when DATABASE_URL is reachable, else InMemoryCadFileStore."""
+    if settings.database_url:
+        try:
+            pg_cad = PostgresCadFileStore(database_url=settings.database_url)
+            pg_cad.initialize()
+            return pg_cad
+        except Exception as exc:
+            sys.stderr.write(f"[cad_file_store] PostgreSQL unavailable, falling back to InMemoryCadFileStore: {exc}\n")
+    mem_cad = InMemoryCadFileStore()
+    mem_cad.initialize()
+    return mem_cad
 
 
 async def _probe_tcp_port(ip: str, port: int, timeout_s: float = 1.5) -> bool:
@@ -198,6 +217,7 @@ def create_app(
         active_ai_store.initialize()
     active_audit_store = _init_audit_store(cfg)
     active_knowledge_store = _init_knowledge_store(cfg)
+    active_cad_file_store = _init_cad_file_store(cfg)
     from src.security.policy_gate import PolicyGate
 
     policy_gate = PolicyGate(active_audit_store)
@@ -286,6 +306,7 @@ def create_app(
             app.state.robot_ai_store.close()
             app.state.audit_store.close()
             app.state.knowledge_store.close()
+            app.state.cad_file_store.close()
 
     app = FastAPI(
         title="Eigenia TwinScan API",
@@ -298,16 +319,28 @@ def create_app(
     app.state.robot_ai_store = active_ai_store
     app.state.audit_store = active_audit_store
     app.state.knowledge_store = active_knowledge_store
+    app.state.cad_file_store = active_cad_file_store
     app.state.policy_gate = policy_gate
     app.state.ai_vision_engine = ai_vision_engine
     overwatch_manager.attach_repository(runtime.repo)
     app.state.overwatch_manager = overwatch_manager
     from src.db.shipwright_credentials import attach_credential_repository
+    from src.microbit import cad_kernel
     from src.microbit.catalog import attach_custom_components_repository
+    from src.microbit.project_store import MicrobitProjectStore
+    from src.microbit.showcase_pro_duo import ensure_pro_duo_showcase_for_workspace
     from src.vision.remote_camera_puller import RemoteOverwatchPullerManager
 
     attach_credential_repository(runtime.repo)
     attach_custom_components_repository(runtime.repo)
+    cad_kernel.attach_cad_file_store(active_cad_file_store)
+    microbit_store = MicrobitProjectStore()
+    microbit_store.attach_repository(runtime.repo)
+    try:
+        ensure_pro_duo_showcase_for_workspace(microbit_store, "default", cad_store=active_cad_file_store)
+    except Exception as exc:
+        sys.stderr.write(f"[showcase_pro_duo.startup] Non-fatal startup provision warning: {exc}\n")
+    app.state.microbit_store = microbit_store
     remote_overwatch_puller = RemoteOverwatchPullerManager()
     remote_overwatch_puller.attach_repository(runtime.repo)
     app.state.remote_overwatch_puller = remote_overwatch_puller

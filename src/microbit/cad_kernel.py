@@ -35,6 +35,19 @@ MAX_IMPORT_BYTES = 25 * 1024 * 1024
 MAX_IMPORT_TRIANGLES = 250_000
 MAX_FEATURES = 48
 
+_CAD_FILE_STORE: Any = None
+
+
+def attach_cad_file_store(store: Any) -> None:
+    """Attach a persistent CAD mesh store (PostgreSQL/InMemory) for container restart survival."""
+    global _CAD_FILE_STORE
+    _CAD_FILE_STORE = store
+
+
+def get_cad_file_store() -> Any:
+    """Return the currently attached persistent CAD mesh store, if any."""
+    return _CAD_FILE_STORE
+
 VALID_OPERATIONS = frozenset({"join", "cut", "intersect"})
 VALID_FEATURE_KINDS = frozenset(
     {
@@ -278,8 +291,13 @@ def _build_feature_manifold(feat: Dict[str, Any]) -> Tuple[m3d.Manifold, Optiona
     return solid, bore_cut
 
 
-def save_imported_mesh_file(filename: str, raw_bytes: bytes) -> Dict[str, Any]:
-    """Validate, repair, and persist an uploaded ``.STL``/``.OBJ``/``.GLB`` CAD mesh on disk."""
+def save_imported_mesh_file(
+    filename: str,
+    raw_bytes: bytes,
+    *,
+    file_id: Optional[str] = None,
+) -> Dict[str, Any]:
+    """Validate, repair, and persist an uploaded ``.STL``/``.OBJ``/``.GLB`` CAD mesh on disk and DB store."""
     if len(raw_bytes) > MAX_IMPORT_BYTES:
         raise ValueError(f"Uploaded mesh exceeds 25 MB limit ({len(raw_bytes) // (1024 * 1024)} MB).")
     ext = Path(filename).suffix.lower() or ".stl"
@@ -308,13 +326,23 @@ def save_imported_mesh_file(filename: str, raw_bytes: bytes) -> Dict[str, Any]:
     mesh.apply_translation([-cx, -cy, -min_z])
 
     CAD_IMPORTS_DIR.mkdir(parents=True, exist_ok=True)
-    file_id = f"cad_{uuid.uuid4().hex[:10]}"
-    out_path = CAD_IMPORTS_DIR / f"{file_id}.stl"
+    clean_id = (
+        "".join(c for c in str(file_id) if c.isalnum() or c in "_-")
+        if file_id
+        else f"cad_{uuid.uuid4().hex[:10]}"
+    ) or f"cad_{uuid.uuid4().hex[:10]}"
+    clean_name = Path(filename).name[:64]
+    out_path = CAD_IMPORTS_DIR / f"{clean_id}.stl"
     mesh.export(out_path)
+    if _CAD_FILE_STORE is not None:
+        try:
+            _CAD_FILE_STORE.save_file(clean_id, clean_name, out_path.read_bytes())
+        except Exception as exc:
+            sys.stderr.write(f"[cad_kernel.save] Warning persisting {clean_id} to CAD store: {exc}\n")
     extents = [round(float(mesh.bounds[1][i] - mesh.bounds[0][i]), 1) for i in range(3)]
     return {
-        "mesh_file_id": file_id,
-        "mesh_filename": Path(filename).name[:64],
+        "mesh_file_id": clean_id,
+        "mesh_filename": clean_name,
         "size_mm": extents,
         "triangle_count": int(len(mesh.faces)),
         "is_watertight": bool(mesh.is_watertight),
@@ -322,9 +350,28 @@ def save_imported_mesh_file(filename: str, raw_bytes: bytes) -> Dict[str, Any]:
 
 
 def load_imported_mesh_manifold(file_id: str, scale: float = 1.0) -> m3d.Manifold:
-    """Load a persisted imported CAD mesh as a watertight Manifold."""
+    """Load a persisted imported CAD mesh as a watertight Manifold, rehydrating from DB/assets if wiped."""
     safe_id = "".join(c for c in file_id if c.isalnum() or c in "_-")
     path = CAD_IMPORTS_DIR / f"{safe_id}.stl"
+    if not path.exists():
+        restored: Optional[bytes] = None
+        if _CAD_FILE_STORE is not None:
+            try:
+                restored = _CAD_FILE_STORE.load_file(safe_id)
+            except Exception as exc:
+                sys.stderr.write(f"[cad_kernel.load] Failed loading {safe_id} from CAD store: {exc}\n")
+        if not restored:
+            from src.microbit.showcase_pro_duo import resolve_bundled_showcase_stl
+
+            restored = resolve_bundled_showcase_stl(safe_id)
+            if restored and _CAD_FILE_STORE is not None:
+                try:
+                    _CAD_FILE_STORE.save_file(safe_id, f"{safe_id}.stl", restored)
+                except Exception as exc:
+                    sys.stderr.write(f"[cad_kernel.load] Failed backfilling {safe_id} to CAD store: {exc}\n")
+        if restored:
+            CAD_IMPORTS_DIR.mkdir(parents=True, exist_ok=True)
+            path.write_bytes(restored)
     if not path.exists():
         raise FileNotFoundError(f"Imported mesh '{safe_id}' not found.")
     mesh = trimesh.load(path, force="mesh")
